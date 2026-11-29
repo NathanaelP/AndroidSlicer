@@ -110,6 +110,7 @@ class RealProfilesTest(unittest.TestCase):
             self.assertIn("M109 S210", s["machine_start_gcode"])
             self.assertNotIn("{", s["machine_start_gcode"])
             self.assertIn("G1 X0 Y225", s["machine_end_gcode"])  # {machine_depth - 5}
+            self.assertIn("G1 E-2 Z2 F2400", s["machine_end_gcode"])  # lifted before the wipe
 
     def test_speeds(self):
         fine, fast = self.p["fine"], self.p["fast"]

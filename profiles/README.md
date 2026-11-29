@@ -21,6 +21,7 @@ Desktop Cura works out most settings from formulas in its frontend before callin
 3. **Apply Cura's pre-slice steps** (`StartSliceJob`):
    - Fill in `{placeholders}` in the start and end G-code, including `{if}`/`{else}`.
    - Turn off the engine's own heating commands when the start G-code already heats the nozzle or bed.
+4. **One change of ours to Elegoo's end G-code:** the nozzle lifts 2 mm while it retracts, before the wipe move, instead of 0.2 mm. The stock lift dragged a string off the last layer. The script stops if the stock line ever changes upstream.
 
 ## Presets
 
