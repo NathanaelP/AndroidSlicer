@@ -22,6 +22,24 @@ After slicing, `GcodePostProcessor` writes the real print time, filament length 
 
 Since M2 the profiles come from Cura's own Elegoo Neptune 4 Pro definitions, with Elegoo's start and end G-code. M1 used a placeholder profile.
 
+## Printing over Wi-Fi (M7)
+
+- **Moonraker client** (`printer/Moonraker.kt`): plain `HttpURLConnection` and `org.json`, no new libraries. It reads `/server/info`, `/printer/info` and one `/printer/objects/query` per poll (Klipper state, nozzle and bed temperatures, `print_stats`, `virtual_sdcard` progress). It uploads with `POST /server/files/upload` (multipart, `root=gcodes`, `print=true` to start) and sends pause, resume and cancel. It reads the job's slicer estimate from `/server/files/metadata`.
+  - The upload streams the file in 64 KB chunks with a fixed length, so a large job never sits in memory, and reports progress.
+  - It handles both upload replies: newer Moonraker's `{"item": …, "print_started": …}` and older versions' `{"result": "<name>"}`.
+  - It sends an `X-Api-Key` header when the printer asks for a key (HTTP 401).
+  - Moonraker refuses to replace the file that is printing (HTTP 403); the app says so in plain words.
+- **Address:** type the printer's IP, optionally with a port or `http://`. Without a port the app tries Moonraker's port 7125, then port 80, where Fluidd's web server passes the API through. The address that worked is saved and reconnected on the next launch.
+- **Wi-Fi with no internet:** a printer on a travel router or its own hotspot gives Android a Wi-Fi network without internet, and Android then keeps mobile data as the default route. `LocalNetwork` opens every printer connection on the Wi-Fi network itself (Ethernet next, for a USB adapter), so requests to 192.168.x.x never go out over mobile data. Nothing else about the device's routing changes.
+- **Plain HTTP:** Moonraker serves HTTP with no certificate on the local network, so the app allows cleartext traffic (`res/xml/network_security_config.xml`). It only connects to the address you enter.
+- **Printer card:**
+  - While the app is on screen it polls every 2 s (every 5 s after a failure, showing the last known status): Klipper state, temperatures, job name, progress, time printing and the slicer's estimate.
+  - **Print** asks first ("make sure the bed is clear"), checks that Klipper is ready and no job is running, then uploads a copy of the G-code and starts it. **Upload only** sends it for later.
+  - **Pause**, **Resume** and **Cancel print** (cancel asks first).
+  - Polling stops when the app goes to the background.
+- **Tested on a desktop** against a fake Moonraker in `MoonrakerTest` (11 tests: status, upload byte for byte with progress, start, controls, API key, unreachable and non-Moonraker hosts, the file-in-use refusal). The request and reply formats were checked against Moonraker's source. It hasn't talked to a real printer yet; that's the device test.
+- **Android 17:** apps targeting API 37 will need the new local-network permission. MobileSlicer targets API 36, so it doesn't yet; this needs handling when the target goes up.
+
 ## G-code preview (M6)
 
 - **Toolpaths from the G-code itself:** after slicing, `GcodePreview` reads the saved file, the same file you print. It's a byte-level parser with no allocation per line. It follows G0/G1 with absolute or relative positioning and extrusion, G92 resets, and Cura's `;LAYER:`, `;TYPE:` and `;TIME_ELAPSED:` comments.

@@ -50,7 +50,9 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.LifecycleStartEffect
 import androidx.lifecycle.viewmodel.compose.viewModel
+import org.mobileslicer.app.printer.PrinterViewModel
 import org.mobileslicer.app.SliceState
 import org.mobileslicer.app.SliceViewModel
 import org.mobileslicer.app.scene.unitGuesses
@@ -60,8 +62,14 @@ import java.util.Locale
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun SliceScreen(vm: SliceViewModel = viewModel()) {
+fun SliceScreen(vm: SliceViewModel = viewModel(), pvm: PrinterViewModel = viewModel()) {
     val state by vm.state.collectAsState()
+    val printer by pvm.state.collectAsState()
+    // Poll the printer only while the app is on screen.
+    LifecycleStartEffect(pvm) {
+        pvm.setActive(true)
+        onStopOrDispose { pvm.setActive(false) }
+    }
     val snackbar = remember { SnackbarHostState() }
 
     val openModel = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
@@ -75,6 +83,9 @@ fun SliceScreen(vm: SliceViewModel = viewModel()) {
 
     LaunchedEffect(state.message) {
         state.message?.let { snackbar.showSnackbar(it); vm.clearMessage() }
+    }
+    LaunchedEffect(printer.message) {
+        printer.message?.let { snackbar.showSnackbar(it); pvm.clearMessage() }
     }
 
     Scaffold(
@@ -115,8 +126,9 @@ fun SliceScreen(vm: SliceViewModel = viewModel()) {
                     if (state.scene.objects.isNotEmpty()) {
                         ProfileCard(state, vm)
                         SliceCard(state, vm, onSave = { saveGcode.launch(vm.suggestedGcodeName()) })
-                        PreviewCard(state, vm)
                     }
+                    PrinterCard(state, vm, printer, pvm)
+                    if (state.scene.objects.isNotEmpty()) PreviewCard(state, vm)
                 }
             }
             if (maxWidth >= 840.dp) {

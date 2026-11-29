@@ -1,10 +1,14 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!-- SPDX-License-Identifier: AGPL-3.0-or-later -->
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <!-- M7: talk to the printer (Moonraker) on the local network. -->
+    <uses-permission android:name="android.permission.INTERNET" />
+    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
     <!-- largeHeap: finding the parts of a multi-million-triangle sculpt briefly
          needs around 150 MB, near the default per-app limit on some devices. -->
     <application
         android:largeHeap="true"
+        android:networkSecurityConfig="@xml/network_security_config"
         android:label="MobileSlicer"
         android:theme="@android:style/Theme.Material.NoActionBar">
         <activity

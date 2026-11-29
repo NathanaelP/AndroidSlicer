@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- SPDX-License-Identifier: AGPL-3.0-or-later -->
+<!-- Klipper printers serve Moonraker over plain HTTP on the local network, with no
+     certificate to check, so cleartext is allowed. MobileSlicer only talks to the
+     printer address the user enters. -->
+<network-security-config>
+    <base-config cleartextTrafficPermitted="true" />
+</network-security-config>
