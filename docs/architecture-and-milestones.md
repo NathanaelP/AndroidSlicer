@@ -73,16 +73,16 @@ Fifteen milestones (M0 to M14) in six phases, and each ends with a test you can 
 
 | # | Deliverable | Exit test | Size |
 | --- | --- | --- | --- |
-| M8 | Settings UI with a simple mode (quality, infill, supports, adhesion) and a searchable custom mode, changed-value markers, and reset | Change five settings and see each one reflected in the G-code | L |
+| M8 | Settings UI with a simple mode (quality, infill, supports, adhesion, seam position, including random) and a searchable custom mode, changed-value markers, and reset | Change five settings and see each one reflected in the G-code | L |
 | M9 | Materials (PLA, PETG, TPU, ABS), editable start and end G-code, profile import and export | Duplicate a profile, edit it, export it, and re-import it on another device | M |
-| M10 | Supports and per-object settings, with touch and S Pen painting of support blockers and enforcers | A painted blocker removes support from the marked area | L |
+| M10 | Supports and per-object settings, with touch and S Pen painting of support blockers and enforcers, and of areas where seams must not go | A painted blocker removes support from the marked area | L |
 
 ### Phase E: Features beyond the basics
 
 | # | Deliverable | Exit test | Size |
 | --- | --- | --- | --- |
 | M11 | In-app calibration prints: temperature tower, retraction, flow, and pressure advance | Each one prints, and its result maps back to a profile value (first confirm the Klipper commands exist on Elegoo's firmware) | M |
-| M12 | Engine-level extras only where app-side work cannot do it, such as seam control, kept as a small patch set on top of CuraEngine | Each patch has a test model and a documented diff against upstream | L |
+| M12 | Engine-level extras only where app-side work cannot do it, such as honouring painted seam areas if the engine can't place seams from them, kept as a small patch set on top of CuraEngine | Each patch has a test model and a documented diff against upstream | L |
 
 ### Phase F: Polish and release
 

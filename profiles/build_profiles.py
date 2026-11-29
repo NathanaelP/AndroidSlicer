@@ -450,6 +450,20 @@ def apply_start_slice_job(values: dict[str, Any], resolver: Resolver, quality_na
     values["machine_end_gcode"] = expand_gcode(str(values["machine_end_gcode"]), resolver)
 
 
+# The stock Neptune 4 end G-code raises only 0.2 mm before its wipe move, so the
+# nozzle drags a string off the last layer. Lift 2 mm while retracting instead,
+# then the wipe and the stock 2 mm raise (4 mm in all, against 2.2 mm stock).
+STOCK_END_LIFT = "G1 E-2 Z0.2 F2400 ;Retract and raise Z"
+END_LIFT = "G1 E-2 Z2 F2400 ;Retract and raise Z clear of the print (MobileSlicer: stock lifts 0.2 mm)"
+
+
+def lift_before_wipe(values: dict[str, Any]) -> None:
+    end = str(values["machine_end_gcode"])
+    if STOCK_END_LIFT not in end:
+        raise SystemExit("machine_end_gcode changed upstream; review lift_before_wipe")
+    values["machine_end_gcode"] = end.replace(STOCK_END_LIFT, END_LIFT)
+
+
 # --------------------------------------------------------------------------
 # Presets
 # --------------------------------------------------------------------------
@@ -507,6 +521,7 @@ def build_preset(src: Path, preset: Preset) -> dict[str, Any]:
     resolver = Resolver(definitions, layers)
     values = resolver.all_values()
     apply_start_slice_job(values, resolver, q_general.get("name", preset.id), material)
+    lift_before_wipe(values)
 
     quality_name = q_general.get("name", preset.id)
     layer_height = values["layer_height"]
