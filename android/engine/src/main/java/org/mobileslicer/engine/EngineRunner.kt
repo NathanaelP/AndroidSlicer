@@ -192,6 +192,14 @@ class EngineRunner(private val context: Context) {
         private val FILAMENT = Regex("""Filament \(mm\^3\): (\d+)""")
 
         /** All bundled profiles, finest layers first. */
+        /** The settings catalog for on-device resolving (M8), built by profiles/build_profiles.py. */
+        fun loadCatalog(context: Context): org.mobileslicer.engine.settings.SettingsCatalog {
+            val name = context.assets.list("settings").orEmpty().first { it.endsWith(".json") }
+            return context.assets.open("settings/$name").use {
+                org.mobileslicer.engine.settings.SettingsCatalog.parse(it.reader().readText())
+            }
+        }
+
         fun loadProfiles(context: Context): List<Profile> =
             context.assets.list("profiles").orEmpty()
                 .filter { it.endsWith(".json") }

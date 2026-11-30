@@ -35,6 +35,10 @@ import org.mobileslicer.engine.MeshImporter
 import org.mobileslicer.engine.Profile
 import org.mobileslicer.engine.SliceResult
 import org.mobileslicer.engine.Transform
+import org.mobileslicer.engine.settings.FormulaError
+import org.mobileslicer.engine.settings.SettingsResolver
+import org.mobileslicer.app.settings.PrintSettings
+import android.content.Context
 import java.io.File
 import java.util.Locale
 
@@ -61,6 +65,8 @@ data class UiState(
     val canRedo: Boolean = false,
     /** Id of the selected profile. */
     val profileId: String = "",
+    /** Settings the user changed, on top of the preset: key to value, typed as the setting's type. */
+    val changes: Map<String, Any?> = emptyMap(),
     val slice: SliceState = SliceState.Idle,
     val message: String? = null,
     /** Toolpaths of the last slice, read from its G-code; null until read, or after any change. */
@@ -77,12 +83,17 @@ data class UiState(
 
 class SliceViewModel(app: Application) : AndroidViewModel(app) {
     private val runner = EngineRunner(app)
-    /** Bundled profiles, finest layers first. */
-    val profiles: List<Profile> = EngineRunner.loadProfiles(app)
+    /** Presets and the user's changes, resolved on the device (M8). */
+    val settings = PrintSettings(EngineRunner.loadCatalog(app), app.getSharedPreferences("settings", Context.MODE_PRIVATE))
+    /** The presets without changes, finest layers first. */
+    val profiles: List<Profile> = settings.presetProfiles
 
     private val _state = MutableStateFlow(
         // Start on the middle preset (Normal) when there are several.
-        UiState(profileId = profiles.getOrNull(profiles.size / 2)?.id ?: "")
+        UiState(profileId = profiles.getOrNull(profiles.size / 2)?.id ?: "", changes = settings.load().let { saved ->
+            // Drop saved changes that no longer resolve (e.g. after an update).
+            try { settings.resolve(profiles[profiles.size / 2].id, saved); saved } catch (e: FormulaError) { emptyMap() }
+        })
     )
     val state: StateFlow<UiState> = _state
     private val history = History<Scene>()
@@ -95,7 +106,38 @@ class SliceViewModel(app: Application) : AndroidViewModel(app) {
         deleteRecursively(); mkdirs()
     }
 
-    fun profile(s: UiState = _state.value): Profile = profiles.firstOrNull { it.id == s.profileId } ?: profiles.first()
+    fun profile(s: UiState = _state.value): Profile = settings.resolve(s.profileId, s.changes).second
+
+    /** Resolves settings for the UI: values, whether each is shown, and range checks. */
+    fun resolver(s: UiState = _state.value): SettingsResolver = settings.resolve(s.profileId, s.changes).first
+
+    /**
+     * Changes a setting ([value] typed as the setting's type), or puts it back to the preset's value
+     * when [value] is null. A change that breaks a formula is refused with a message.
+     */
+    fun setSetting(key: String, value: Any?) = applyChanges { if (value == null) it - key else it + (key to value) }
+
+    fun resetSettings() = applyChanges { emptyMap() }
+
+    private fun applyChanges(change: (Map<String, Any?>) -> Map<String, Any?>) {
+        val s = _state.value
+        val next = change(s.changes)
+        if (next == s.changes) return
+        try {
+            settings.resolve(s.profileId, next)
+        } catch (e: FormulaError) {
+            _state.update { it.copy(message = "Couldn't use that value: ${e.message}") }
+            return
+        }
+        settings.save(next)
+        _state.update { it.copy(changes = next, slice = SliceState.Idle, preview = null, showPreview = false) }
+    }
+
+    /** Changed settings whose values are out of range: (key, check). Errors block slicing. */
+    fun settingProblems(s: UiState = _state.value): List<Pair<String, SettingsResolver.Check>> {
+        val r = resolver(s)
+        return s.changes.keys.mapNotNull { k -> r.check(k)?.let { k to it } }
+    }
 
     fun volume(s: UiState = _state.value): BuildVolume = profile(s).let {
         BuildVolume(it.float("machine_width") ?: 235f, it.float("machine_depth") ?: 230f, it.float("machine_height") ?: 270f)
@@ -429,6 +471,7 @@ class SliceViewModel(app: Application) : AndroidViewModel(app) {
     fun slice() {
         val s = _state.value
         if (s.scene.objects.isEmpty() || s.slice is SliceState.Running || outOfBounds(s).isNotEmpty()) return
+        if (settingProblems(s).any { it.second.error }) return
         val objects = s.scene.objects.map { it.toPlaced() }
         val stages = runner.stages
         _state.update { it.copy(slice = SliceState.Running(0, stages.size, stages.first()), message = null, layFlatMode = false) }

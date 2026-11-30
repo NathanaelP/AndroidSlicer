@@ -124,7 +124,7 @@ fun SliceScreen(vm: SliceViewModel = viewModel(), pvm: PrinterViewModel = viewMo
                     ObjectsCard(state, vm, onOpen)
                     if (state.scene.selected != null) SelectedCard(state, vm)
                     if (state.scene.objects.isNotEmpty()) {
-                        ProfileCard(state, vm)
+                        SettingsCard(state, vm)
                         SliceCard(state, vm, onSave = { saveGcode.launch(vm.suggestedGcodeName()) })
                     }
                     PrinterCard(state, vm, printer, pvm)
@@ -312,53 +312,13 @@ private fun SelectedCard(state: UiState, vm: SliceViewModel) = Section("Selected
     }
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
-@Composable
-private fun ProfileCard(state: UiState, vm: SliceViewModel) = Section("Profile") {
-    val p = vm.profile(state)
-    Text("${p.machine} · ${p.material}")
-    SingleChoiceSegmentedButtonRow {
-        vm.profiles.forEachIndexed { i, option ->
-            SegmentedButton(
-                selected = option.id == p.id,
-                onClick = { vm.selectProfile(option.id) },
-                shape = SegmentedButtonDefaults.itemShape(i, vm.profiles.size),
-                enabled = state.slice !is SliceState.Running,
-            ) { Text(option.name) }
-        }
-    }
-    val f = { key: String -> p.float(key) ?: 0f }
-    Text(
-        "Nozzle ${deg(f("material_print_temperature"))} °C (first layer ${deg(f("material_print_temperature_layer_0"))} °C) · " +
-            "bed ${deg(f("material_bed_temperature"))} °C",
-    )
-    Text(
-        "${p["wall_line_count"]} walls · ${p["top_layers"]} top and ${p["bottom_layers"]} bottom layers · " +
-            "${deg(f("infill_sparse_density"))}% ${p["infill_pattern"]} infill · ${adhesion(p["adhesion_type"])} · " +
-            if (p["support_enable"] == "True") "supports" else "no supports",
-    )
-    Text("Print speed ${deg(f("speed_print"))} mm/s · retraction ${p["retraction_amount"]} mm at ${deg(f("retraction_retract_speed"))} mm/s")
-    Text(
-        "From Cura 5.13's Elegoo Neptune 4 Pro profile, including Elegoo's start and end G-code.",
-        style = MaterialTheme.typography.bodySmall,
-    )
-}
-
-private fun deg(v: Float) = if (v == v.toInt().toFloat()) v.toInt().toString() else String.format(Locale.ROOT, "%.1f", v)
-
-private fun adhesion(type: String?) = when (type) {
-    "brim" -> "brim"
-    "skirt" -> "skirt"
-    "raft" -> "raft"
-    "none" -> "no bed adhesion"
-    else -> type ?: ""
-}
-
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun SliceCard(state: UiState, vm: SliceViewModel, onSave: () -> Unit) = Section("Slice") {
     val objects = state.scene.objects
     val outside = vm.outOfBounds(state)
-    val ready = objects.isNotEmpty() && outside.isEmpty() && state.importing == null
+    val ready = objects.isNotEmpty() && outside.isEmpty() && state.importing == null &&
+        vm.settingProblems(state).none { it.second.error }
     Text(if (objects.size == 1) "1 object" else "${objects.size} objects, sliced together")
     if (outside.isNotEmpty()) {
         Text(
@@ -372,6 +332,13 @@ private fun SliceCard(state: UiState, vm: SliceViewModel, onSave: () -> Unit) = 
             "${floating.joinToString { it.name }} ${if (floating.size == 1) "has" else "have"} parts that would print in mid-air " +
                 "(shown in purple). You can still slice, but those parts need supports to print properly.",
             color = FLOATING_TEXT,
+        )
+    }
+    val settingErrors = vm.settingProblems(state).filter { it.second.error }
+    if (settingErrors.isNotEmpty()) {
+        Text(
+            "Can't slice yet: " + settingErrors.joinToString { (k, c) -> "${vm.settings.catalog[k]?.label ?: k} is ${c.message}" } + ".",
+            color = MaterialTheme.colorScheme.error,
         )
     }
     val overlapping = state.scene.overlapping()
