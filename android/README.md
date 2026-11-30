@@ -33,7 +33,19 @@ Since M2 the profiles come from Cura's own Elegoo Neptune 4 Pro definitions, wit
   - Changes apply on top of whichever quality preset is chosen, as in Cura, and are kept between sessions.
   - Values past Cura's warning limits get a note; values past its hard limits block slicing until fixed.
   - Any change clears the slice and preview, like a model change.
-- **Exit test on a desktop** (`tools/m8_settings_exit.sh`): the app's resolver applies layer height 0.25 mm, nozzle 215 °C, bed 65 °C, supports on, adhesion none and 4 walls. The script slices a T-shaped model with the desktop engine and finds each change in the G-code; the G-code also passes all 21 profile checks.
+- **Exit test on a desktop, part 1** (`tools/m8_settings_exit.sh`): the app's resolver applies layer height 0.25 mm, nozzle 215 °C, bed 65 °C, supports on, adhesion none and 4 walls. The script slices a T-shaped model with the desktop engine and finds each change in the G-code; the G-code also passes all 21 profile checks.
+
+## Print settings (M8, part 2): every setting
+
+- **All settings card**, below Print settings: the 549 settings Cura lists that the app can edit (numbers, on/off, choices), in Cura's categories and order, with sub-settings indented.
+  - Left out: the printer's own settings (bed size, start and end G-code: those come with M9), the second extruder, the engine's command-line settings, UltiMaker print reporting, list-valued settings, and the 37 settings Cura never shows.
+  - Categories open one at a time. A category shows how many of its settings you changed.
+  - Settings Cura hides in the current situation (their "enabled" formula is false, such as support settings while support is off) are hidden too, unless you changed them; then they say "Not used with the current settings".
+  - **Search** matches the label, the internal name and Cura's description, with label matches first, and shows each match's category. **Changed only** lists just your changes.
+  - Tap a setting's name for Cura's description. Numbers apply on Done or when the field loses focus; choices use a menu; on/off is a switch. Values show to six significant digits.
+  - Changes share the same store as the simple card: the same markers, per-setting **Reset to …**, **Reset all**, range notes, and slicing blocked by hard-limit errors. Setting a value back to the preset's value clears the change.
+- Every "enabled" and limit formula is evaluated in a test for all presets, with and without supports, raft and spiralize, and none fails. The app also treats a failing one as shown, so it can't crash the list.
+- **Exit test, part 2** (`tools/m8_settings_exit.sh`): retraction 1.0 mm, Z hop 0.4 mm, fan 70% and ironing, set the app's way, sliced on two pillars and each found in the G-code. The ironing check counts low-flow passes on the top: 240 with ironing, 0 without. The G-code passes all 21 profile checks (the fan check now accepts the fan reaching its speed a layer early, as Cura does).
 
 ## Printing over Wi-Fi (M7)
 

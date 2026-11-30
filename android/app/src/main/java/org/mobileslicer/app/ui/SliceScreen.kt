@@ -125,6 +125,7 @@ fun SliceScreen(vm: SliceViewModel = viewModel(), pvm: PrinterViewModel = viewMo
                     if (state.scene.selected != null) SelectedCard(state, vm)
                     if (state.scene.objects.isNotEmpty()) {
                         SettingsCard(state, vm)
+                        AllSettingsCard(state, vm)
                         SliceCard(state, vm, onSave = { saveGcode.launch(vm.suggestedGcodeName()) })
                     }
                     PrinterCard(state, vm, printer, pvm)
