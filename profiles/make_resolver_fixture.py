@@ -22,6 +22,8 @@ CASES = [
     ("fine", {"layer_height": "0.12", "infill_pattern": "gyroid", "material_bed_temperature": "65"}),
     ("normal", {"adhesion_type": "raft", "speed_print": "150", "retraction_amount": "1.2", "cool_fan_speed": "80"}),
     ("normal", {"adhesion_type": "none", "top_layers": "8", "infill_sparse_density": "0", "magic_spiralize": "True"}),
+    # The device test that showed patchy normal supports (2026-11-30).
+    ("normal", {"support_enable": "True", "support_type": "everywhere", "z_seam_type": "random"}),
 ]
 
 
