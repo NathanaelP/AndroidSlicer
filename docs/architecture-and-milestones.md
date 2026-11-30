@@ -113,6 +113,7 @@ The biggest risk is that the engine will not launch on Android; M0 tests that be
 | Derived settings come out wrong | Bad G-code | Resolve profiles offline and compare against desktop Cura output |
 | Large sculpt meshes | Memory use, slow slices, thermal throttling | Decimate, run slicing in a background service, show progress with cancel |
 | Printer on a Wi-Fi network with no internet | Android may route traffic over mobile data | Bind to the Wi-Fi network and allow plain HTTP to local addresses |
+| Android 17 local-network permission | Apps targeting API 37 need a runtime permission to reach local addresses | Handled when the target SDK goes up (MobileSlicer targets 36 for now) |
 | Elegoo's Klipper quirks | Start macros and limits differ from stock Klipper | Copy Elegoo's profile and test with real prints |
 | Licensing | CuraEngine is AGPL-3.0; other libraries carry their own licenses | Publish your source under AGPL, check each library's license, and get legal review before wide distribution |
 | Fork maintenance | CuraEngine keeps changing | Prefer app-side features; keep engine patches small and isolated |

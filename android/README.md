@@ -22,6 +22,24 @@ After slicing, `GcodePostProcessor` writes the real print time, filament length 
 
 Since M2 the profiles come from Cura's own Elegoo Neptune 4 Pro definitions, with Elegoo's start and end G-code. M1 used a placeholder profile.
 
+## Printing over Wi-Fi (M7)
+
+- **Moonraker client** (`printer/Moonraker.kt`): plain `HttpURLConnection` and `org.json`, no new libraries. It reads `/server/info`, `/printer/info` and one `/printer/objects/query` per poll (Klipper state, nozzle and bed temperatures, `print_stats`, `virtual_sdcard` progress). It uploads with `POST /server/files/upload` (multipart, `root=gcodes`, `print=true` to start) and sends pause, resume and cancel. It reads the job's slicer estimate from `/server/files/metadata`.
+  - The upload streams the file in 64 KB chunks with a fixed length, so a large job never sits in memory, and reports progress.
+  - It handles both upload replies: newer Moonraker's `{"item": …, "print_started": …}` and older versions' `{"result": "<name>"}`.
+  - It sends an `X-Api-Key` header when the printer asks for a key (HTTP 401).
+  - Moonraker refuses to replace the file that is printing (HTTP 403); the app says so in plain words.
+- **Address:** type the printer's IP, optionally with a port or `http://`. Without a port the app tries Moonraker's port 7125, then port 80, where Fluidd's web server passes the API through. The address that worked is saved and reconnected on the next launch.
+- **Wi-Fi with no internet:** a printer on a travel router or its own hotspot gives Android a Wi-Fi network without internet, and Android then keeps mobile data as the default route. `LocalNetwork` opens every printer connection on the Wi-Fi network itself (Ethernet next, for a USB adapter), so requests to 192.168.x.x never go out over mobile data. Nothing else about the device's routing changes.
+- **Plain HTTP:** Moonraker serves HTTP with no certificate on the local network, so the app allows cleartext traffic (`res/xml/network_security_config.xml`). It only connects to the address you enter.
+- **Printer card:**
+  - While the app is on screen it polls every 2 s (every 5 s after a failure, showing the last known status): Klipper state, temperatures, job name, progress, time printing and the slicer's estimate.
+  - **Print** asks first ("make sure the bed is clear"), checks that Klipper is ready and no job is running, then uploads a copy of the G-code and starts it. **Upload only** sends it for later.
+  - **Pause**, **Resume** and **Cancel print** (cancel asks first).
+  - Polling stops when the app goes to the background.
+- **Tested on a desktop** against a fake Moonraker in `MoonrakerTest` (11 tests: status, upload byte for byte with progress, start, controls, API key, unreachable and non-Moonraker hosts, the file-in-use refusal). The request and reply formats were checked against Moonraker's source. It hasn't talked to a real printer yet; that's the device test.
+- **Android 17:** apps targeting API 37 will need the new local-network permission. MobileSlicer targets API 36, so it doesn't yet; this needs handling when the target goes up.
+
 ## G-code preview (M6)
 
 - **Toolpaths from the G-code itself:** after slicing, `GcodePreview` reads the saved file, the same file you print. It's a byte-level parser with no allocation per line. It follows G0/G1 with absolute or relative positioning and extrusion, G92 resets, and Cura's `;LAYER:`, `;TYPE:` and `;TIME_ELAPSED:` comments.
@@ -178,3 +196,5 @@ The first Nomad export (about 3 mm tall, since Nomad doesn't export in millimetr
 | 2026-11-25 | Samsung Galaxy Tab S8+, landscape | Same 4.5-million-triangle teddy bear, version 0.3.1 | Sits flat on the bed with the fixes in place. About 55 fps while moving, and still smooth to use. First run of the tablet layout, with the viewport beside the settings panel. |
 | 2026-11-25 | Samsung Galaxy Tab S8+, landscape | Three Nomad Sculpt exports (2,057,182 triangles in total): one laid flat, one rotated, arranged | **M4 exit test passed.** Three objects sliced together on the tablet in 7.7 s: 532 layers, 3 h 21 min, 30.35 m of PLA. The viewport stayed at 121 fps. The G-code passes all 21 checks against the Normal profile. **Found:** one export held a second, tiny figure far from the main one, a leftover object in the Nomad scene. It would print in mid-air, starting 74 mm above the bed. Detecting floating parts is planned for M5 (mesh health). |
 | 2026-11-25 | Samsung Galaxy Tab S8+, landscape | Version 0.5.0: "Jesus and Us" (two figures made of many parts, one figure loose) plus a carabiner and a jug, 7,454,422 triangles in all | **Floating parts passed.** Lying down, the loose figure and parts of the large figure that lift off the bed (such as the torso, 0.32 mm up) showed in purple: "8 separate parts start 0.32–113.2 mm above the bed". Stood up with X 90°, the loose figure reached the bed and only 2 parts were left, starting 51.5 mm up. About 36 fps with 7.4 million triangles. The G-code (861 layers, 1 h 56 min, 8.96 m) passes all 21 checks against the Normal profile. |
+| 2026-11-29 | Samsung Galaxy Tab S8+, Neptune 4 Pro | Version 0.6.2: Nomad Sculpt bust, 15 mm tall, 75 layers | **M6 exit test passed.** Printed in 7–8 min against an estimate of 7 min 28 s (heating not counted). The print matched the preview. The end-of-print string from the stock 0.2 mm lift led to the 2 mm lift in 0.6.2. |
+| 2026-11-30 | Samsung Galaxy Tab S8+, Neptune 4 Pro on a travel router | Version 0.7.0: 10 mm cube, 50 layers, estimate 4 min 45 s | **M7 exit test passed.** Connected, sent and started over Wi-Fi with no flash drive or PC. Pause and resume worked. The card read about 5 min printing; with the pause, about 6 min end to end (stopwatch 6 min 5 s). |

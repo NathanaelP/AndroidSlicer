@@ -12,8 +12,8 @@ android {
         applicationId = "org.mobileslicer.app"
         minSdk = 29
         targetSdk = 36
-        versionCode = 13
-        versionName = "0.6.2-m6"
+        versionCode = 14
+        versionName = "0.7.0-m7"
         ndk { abiFilters += "arm64-v8a" }
     }
 
@@ -46,6 +46,8 @@ dependencies {
     implementation("androidx.lifecycle:lifecycle-runtime-compose:2.11.0")
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.10.2")
     testImplementation("junit:junit:4.13.2")
+    // Android has org.json built in; desktop unit tests need the real library.
+    testImplementation("org.json:json:20240303")
 }
 
 // Desktop unit tests use the host build of the native simplifier when there is
