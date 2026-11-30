@@ -22,6 +22,19 @@ After slicing, `GcodePostProcessor` writes the real print time, filament length 
 
 Since M2 the profiles come from Cura's own Elegoo Neptune 4 Pro definitions, with Elegoo's start and end G-code. M1 used a placeholder profile.
 
+## Print settings (M8, part 1)
+
+- **Settings are worked out on the device.** Until now the app shipped three flat profiles that `profiles/build_profiles.py` resolved on a desktop. Changing one setting needs the same work done again: in Cura, infill line distance follows infill density, and the Neptune profile even switches from grid to lines infill above 35%. So the build script now also writes `assets/settings/elegoo_neptune_4pro.json` (362 KB): every setting's definition, its formulas and limits, and each preset's layers.
+  - The formulas are shipped already parsed, as small JSON trees, so the app never parses Python. `engine/settings` interprets them with Python's rules (integer and float division, banker's rounding, `str()` of floats), because the engine receives each value as the text Python would have produced.
+  - `SettingsResolver` stacks the user's changes on top of the preset's layers, then the definitions, and repeats Cura's pre-slice steps (heating flags, `{placeholders}` in the start and end G-code). A full resolve takes about 10 ms on a desktop.
+  - **Checked against the desktop:** with no changes, the app's result equals all three desktop profiles exactly, all 736 settings as text. With changes, it equals the desktop script's result in 6 cases (`profiles/make_resolver_fixture.py`: infill and temperature, tree support, skirt with random seam, 0.12 mm layers with gyroid infill, raft with other speeds, spiralize).
+- **Print settings card** (replaces the Profile card): quality preset, infill density (slider in 5% steps, with the pattern Cura picks), walls, supports (on/off, normal or tree, touching the bed or everywhere), bed adhesion, seam position (back, shortest, random, sharpest corner), nozzle and bed temperatures.
+  - A changed setting is marked with a dot and bold label, and has **Reset to …** showing the preset's value. **Reset all** clears every change.
+  - Changes apply on top of whichever quality preset is chosen, as in Cura, and are kept between sessions.
+  - Values past Cura's warning limits get a note; values past its hard limits block slicing until fixed.
+  - Any change clears the slice and preview, like a model change.
+- **Exit test on a desktop** (`tools/m8_settings_exit.sh`): the app's resolver applies layer height 0.25 mm, nozzle 215 °C, bed 65 °C, supports on, adhesion none and 4 walls. The script slices a T-shaped model with the desktop engine and finds each change in the G-code; the G-code also passes all 21 profile checks.
+
 ## Printing over Wi-Fi (M7)
 
 - **Moonraker client** (`printer/Moonraker.kt`): plain `HttpURLConnection` and `org.json`, no new libraries. It reads `/server/info`, `/printer/info` and one `/printer/objects/query` per poll (Klipper state, nozzle and bed temperatures, `print_stats`, `virtual_sdcard` progress). It uploads with `POST /server/files/upload` (multipart, `root=gcodes`, `print=true` to start) and sends pause, resume and cancel. It reads the job's slicer estimate from `/server/files/metadata`.

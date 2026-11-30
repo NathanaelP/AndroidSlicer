@@ -22,6 +22,7 @@ Desktop Cura works out most settings from formulas in its frontend before callin
    - Fill in `{placeholders}` in the start and end G-code, including `{if}`/`{else}`.
    - Turn off the engine's own heating commands when the start G-code already heats the nozzle or bed.
 4. **One change of ours to Elegoo's end G-code:** the nozzle lifts 2 mm while it retracts, before the wipe move, instead of 0.2 mm. The stock lift dragged a string off the last layer. The script stops if the stock line ever changes upstream.
+5. **Write the settings bundle for the app** (M8): `assets/settings/elegoo_neptune_4pro.json` holds every definition with its formulas pre-parsed to JSON trees, and each preset's layers, so the app can resolve settings itself when the user changes one. `make_resolver_fixture.py` writes test cases (preset plus changes, resolved here) that the app's resolver must match.
 
 ## Presets
 

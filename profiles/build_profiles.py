@@ -457,11 +457,13 @@ STOCK_END_LIFT = "G1 E-2 Z0.2 F2400 ;Retract and raise Z"
 END_LIFT = "G1 E-2 Z2 F2400 ;Retract and raise Z clear of the print (MobileSlicer: stock lifts 0.2 mm)"
 
 
-def lift_before_wipe(values: dict[str, Any]) -> None:
-    end = str(values["machine_end_gcode"])
+def lift_before_wipe(definitions: dict[str, dict[str, Any]]) -> None:
+    """Edits the end G-code template itself, so the app's on-device resolver gets the same change."""
+    d = definitions["machine_end_gcode"]
+    end = str(d["default_value"])
     if STOCK_END_LIFT not in end:
         raise SystemExit("machine_end_gcode changed upstream; review lift_before_wipe")
-    values["machine_end_gcode"] = end.replace(STOCK_END_LIFT, END_LIFT)
+    d["default_value"] = end.replace(STOCK_END_LIFT, END_LIFT)
 
 
 # --------------------------------------------------------------------------
@@ -492,7 +494,8 @@ PRESETS = [
 ]
 
 
-def build_preset(src: Path, preset: Preset) -> dict[str, Any]:
+def load_definitions(src: Path) -> tuple[list[str], dict[str, dict[str, Any]]]:
+    """Every setting's merged definition for the machine and its extruder, with our end G-code change."""
     res = src / "cura" / "resources"
     machine_chain, machine_defs = load_definition_chain(res / "definitions", MACHINE)
     _, extruder_defs = load_definition_chain_extruder(res, EXTRUDER)
@@ -504,7 +507,21 @@ def build_preset(src: Path, preset: Preset) -> dict[str, Any]:
             ext_overrides = json.loads((res / "extruders" / f"{EXTRUDER}.def.json").read_text())["overrides"]
             if key in ext_overrides:
                 definitions[key] = {**machine_defs[key], **ext_overrides[key]}
+    lift_before_wipe(definitions)
+    return machine_chain, definitions
 
+
+@dataclass
+class PresetStack:
+    name: str
+    quality_name: str
+    material: Material
+    layers: list[Layer]
+
+
+def preset_stack(src: Path, preset: Preset, machine_chain: list[str]) -> PresetStack:
+    """The settings layers above the definitions, highest priority first, like a Cura extruder stack."""
+    res = src / "cura" / "resources"
     _, _, variant_values = read_cfg(res / VARIANT)
     material = read_material(src / "fdm_materials" / MATERIAL, machine_chain)
     q_general, q_meta, q_values = read_cfg(res / QUALITY_DIR / preset.quality_file)
@@ -518,12 +535,17 @@ def build_preset(src: Path, preset: Preset) -> dict[str, Any]:
         material.layer,
         Layer(f"variant {Path(VARIANT).name}", variant_values),
     ]
+    return PresetStack(preset.id, q_general.get("name", preset.id), material, layers)
+
+
+def build_preset(src: Path, preset: Preset) -> dict[str, Any]:
+    machine_chain, definitions = load_definitions(src)
+    stack = preset_stack(src, preset, machine_chain)
+    material, layers, quality_name = stack.material, stack.layers, stack.quality_name
     resolver = Resolver(definitions, layers)
     values = resolver.all_values()
-    apply_start_slice_job(values, resolver, q_general.get("name", preset.id), material)
-    lift_before_wipe(values)
+    apply_start_slice_job(values, resolver, quality_name, material)
 
-    quality_name = q_general.get("name", preset.id)
     layer_height = values["layer_height"]
     return {
         "id": f"{MACHINE}-pla-{preset.id}",
@@ -544,6 +566,172 @@ def build_preset(src: Path, preset: Preset) -> dict[str, Any]:
     }
 
 
+# --------------------------------------------------------------------------
+# Settings bundle for the app's on-device resolver (M8)
+# --------------------------------------------------------------------------
+#
+# The app recomputes every setting when the user changes one, so it needs what
+# this script uses: definitions with their formulas, and each preset's layers.
+# Formulas are shipped already parsed, as small JSON trees, so the app only
+# interprets them and never parses Python.
+
+_OP_NAMES = {
+    ast.Add: "+", ast.Sub: "-", ast.Mult: "*", ast.Div: "/", ast.FloorDiv: "//", ast.Mod: "%", ast.Pow: "**",
+    ast.Eq: "==", ast.NotEq: "!=", ast.Lt: "<", ast.LtE: "<=", ast.Gt: ">", ast.GtE: ">=", ast.In: "in", ast.NotIn: "not in",
+    ast.USub: "-", ast.UAdd: "+", ast.Not: "not",
+}
+
+
+def ast_json(n: ast.AST) -> Any:
+    """A parsed formula as JSON: [kind, ...]. Mirrors exactly what Evaluator accepts."""
+    if isinstance(n, ast.Expression):
+        return ast_json(n.body)
+    if isinstance(n, ast.Constant):
+        if isinstance(n.value, float) and not math.isfinite(n.value):
+            raise FormulaError("non-finite constant")
+        return ["c", n.value]
+    if isinstance(n, ast.Name):
+        return ["n", n.id]
+    if isinstance(n, ast.Attribute):
+        if isinstance(n.value, ast.Name) and n.value.id == "math" and n.attr in _MATH:
+            return ["math", n.attr]
+        if n.attr == "index" and isinstance(n.value, (ast.Tuple, ast.List)):
+            return ["index", ast_json(n.value)]
+        raise FormulaError(f"attribute not allowed: {ast.unparse(n)}")
+    if isinstance(n, ast.BinOp):
+        return ["bin", _OP_NAMES[type(n.op)], ast_json(n.left), ast_json(n.right)]
+    if isinstance(n, ast.UnaryOp):
+        return ["un", _OP_NAMES[type(n.op)], ast_json(n.operand)]
+    if isinstance(n, ast.BoolOp):
+        return ["and" if isinstance(n.op, ast.And) else "or", [ast_json(v) for v in n.values]]
+    if isinstance(n, ast.Compare):
+        return ["cmp", ast_json(n.left), [_OP_NAMES[type(o)] for o in n.ops], [ast_json(c) for c in n.comparators]]
+    if isinstance(n, ast.IfExp):
+        return ["if", ast_json(n.test), ast_json(n.body), ast_json(n.orelse)]
+    if isinstance(n, ast.Call):
+        return ["call", ast_json(n.func), [ast_json(a) for a in n.args], {k.arg: ast_json(k.value) for k in n.keywords if k.arg}]
+    if isinstance(n, ast.List):
+        return ["list", [ast_json(e) for e in n.elts]]
+    if isinstance(n, ast.Tuple):
+        return ["tuple", [ast_json(e) for e in n.elts]]
+    if isinstance(n, ast.Subscript):
+        return ["sub", ast_json(n.value), ast_json(n.slice)]
+    if isinstance(n, (ast.GeneratorExp, ast.ListComp)):
+        gens = []
+        for g in n.generators:
+            if not isinstance(g.target, ast.Name):
+                raise FormulaError("only simple loop variables are allowed")
+            gens.append([g.target.id, ast_json(g.iter), [ast_json(c) for c in g.ifs]])
+        return ["comp", ast_json(n.elt), gens]
+    raise FormulaError(f"expression not allowed: {ast.unparse(n)}")
+
+
+def formula_json(source: Any) -> Any:
+    """A definition property: a formula string becomes a tree; a plain value becomes a constant."""
+    if isinstance(source, str):
+        return ast_json(ast.parse(source.strip(), mode="eval"))
+    return ["c", source]
+
+
+def setting_tree(src: Path) -> list[tuple[str, str, int, str]]:
+    """(key, category key, depth, category label) for every setting, in Cura's tree order."""
+    res = src / "cura" / "resources"
+    out: list[tuple[str, str, int, str]] = []
+
+    def walk(tree: dict[str, Any], category: str, label: str, depth: int) -> None:
+        for key, props in tree.items():
+            if props.get("type") == "category":
+                walk(props.get("children", {}), key, props.get("label", key), 0)
+            else:
+                out.append((key, category, depth, label))
+                walk(props.get("children", {}), category, label, depth + 1)
+
+    for name in ("fdmprinter", "fdmextruder"):
+        data = json.loads((res / "definitions" / f"{name}.def.json").read_text(encoding="utf-8"))
+        walk(data["settings"], "", "", 0)
+    return out
+
+
+def build_bundle(src: Path) -> dict[str, Any]:
+    machine_chain, definitions = load_definitions(src)
+    tree = setting_tree(src)
+    seen: set[str] = set()
+    settings = []
+    categories: list[dict[str, str]] = []
+    resolver = Resolver(definitions, [])
+    for key, category, depth, cat_label in tree + [(k, "machine_settings", 0, "Machine") for k in definitions]:
+        if key in seen or key not in definitions:
+            continue
+        seen.add(key)
+        if not any(c["key"] == category for c in categories):
+            categories.append({"key": category, "label": cat_label})
+        d = definitions[key]
+        entry: dict[str, Any] = {"key": key, "label": d.get("label", key), "type": d.get("type", "str"),
+                                 "category": category, "depth": depth}
+        for prop in ("description", "unit"):
+            if d.get(prop):
+                entry[prop] = d[prop]
+        if "options" in d:
+            opts = d["options"]
+            if isinstance(opts, str):
+                opts = ast.literal_eval(opts)
+            entry["options"] = [[k, v] for k, v in opts.items()]
+        if "default_value" in d:
+            entry["default"] = d["default_value"]  # as is: Resolver uses it unconverted too
+        for prop, short in (("value", "value"), ("resolve", "resolve"), ("enabled", "enabled"),
+                            ("minimum_value", "min"), ("maximum_value", "max"),
+                            ("minimum_value_warning", "min_warn"), ("maximum_value_warning", "max_warn")):
+            if prop in d:
+                entry[short] = formula_json(d[prop])
+        if str(d.get("settable_per_mesh", False)).lower() == "true":
+            entry["per_mesh"] = True
+        settings.append(entry)
+
+    presets = []
+    for preset in PRESETS:
+        stack = preset_stack(src, preset, machine_chain)
+        layers = []
+        for layer in stack.layers:
+            values = {}
+            for key, raw in layer.values.items():
+                if key not in definitions:
+                    continue  # Cura ignores settings the machine doesn't define
+                values[key] = {"f": formula_json(raw[1:])} if raw.startswith("=") else {"v": resolver.convert(key, raw)}
+            layers.append({"name": layer.name, "values": values})
+        m = stack.material.metadata
+        presets.append({
+            "id": f"{MACHINE}-pla-{preset.id}",
+            "quality": stack.quality_name,
+            "material": f"{m.get('brand', '')} {m.get('material', '')}".strip(),
+            "material_density": float(m.get("density", "1.24")),
+            "layers": layers,
+            # Extra tokens Cura offers to start/end G-code (see apply_start_slice_job).
+            "gcode_tokens": {
+                "material_id": "generic_pla_175",
+                "material_type": m.get("material", ""),
+                "material_name": f"{m.get('brand', '')} {m.get('material', '')}".strip(),
+                "material_brand": m.get("brand", ""),
+                "quality_name": stack.quality_name,
+                "initial_extruder_nr": 0,
+            },
+        })
+    gcode_exprs: dict[str, Any] = {}
+    for key in ("machine_start_gcode", "machine_end_gcode"):
+        for m in _TOKEN.finditer(str(definitions[key].get("default_value", ""))):
+            expr = m.group("expression")
+            if expr and expr not in _POST_SLICE and m.group("condition") not in ("else", "endif"):
+                gcode_exprs[expr] = formula_json(expr)
+    return {
+        "format": 1,
+        "gcode_expressions": gcode_exprs,
+        "machine": MACHINE,
+        "generated_from": {"cura": "5.13.0", "fdm_materials": "5.13.0", "definitions": machine_chain + [EXTRUDER]},
+        "categories": categories,
+        "settings": settings,
+        "presets": presets,
+    }
+
+
 def load_definition_chain_extruder(res: Path, extruder: str) -> tuple[list[str], dict[str, dict[str, Any]]]:
     """Extruder definitions live in resources/extruders and inherit fdmextruder from resources/definitions."""
     data = json.loads((res / "extruders" / f"{extruder}.def.json").read_text(encoding="utf-8"))
@@ -557,8 +745,14 @@ def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     ap.add_argument("--src", type=Path, default=Path.home() / "mobileslicer-build" / "src")
     ap.add_argument("--out", type=Path, default=REPO / "android" / "engine" / "src" / "main" / "assets" / "profiles")
+    ap.add_argument("--bundle", type=Path, default=REPO / "android" / "engine" / "src" / "main" / "assets" / "settings" / f"{MACHINE}.json")
     args = ap.parse_args()
     args.out.mkdir(parents=True, exist_ok=True)
+    args.bundle.parent.mkdir(parents=True, exist_ok=True)
+    bundle = build_bundle(args.src)
+    args.bundle.write_text(json.dumps(bundle, ensure_ascii=False, separators=(",", ":")) + "\n", encoding="utf-8")
+    print(f"{args.bundle.name}: {len(bundle['settings'])} settings in {len(bundle['categories'])} categories, "
+          f"{len(bundle['presets'])} presets, {args.bundle.stat().st_size // 1024} KB")
     for preset in PRESETS:
         profile = build_preset(args.src, preset)
         path = args.out / f"{profile['id']}.json"
