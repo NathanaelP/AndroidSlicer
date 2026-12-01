@@ -89,6 +89,10 @@ Since M2 the profiles come from Cura's own Elegoo Neptune 4 Pro definitions, wit
   - A Preview card to switch between models and toolpaths, turn each move type and travel on or off (with each type's share of the path), and show only the selected layer.
   - The preview opens by itself after slicing. Any change to the scene or the profile clears it, as it clears the slice.
 - The slice card's print time and filament figures are the engine's estimates, as before.
+- **Faster drawing for big jobs** (0.9.1, after the rover body test: 743,307 moves, 26 MB of G-code, laggy on the tablet):
+  - Each move's bead is drawn from its 8 distinct corners through an index list, instead of 24 separate vertices. The lighting was already worked out per pixel, so the picture is identical (all 8 preview test scenes match pixel for pixel), with about a third of the vertex work.
+  - The renderer regroups the moves by type and layer when it uploads them (`PreviewBatches`), so each type is one draw over its own layers. Inner walls below the top layer shown are skipped while the outer wall and skin are drawn: the outer wall covers their sides and the layers above cover their tops. Renders with and without the skip differ in under 0.03% of pixels (edge noise), seen from above, from below and cut at mid-height. Infill is still drawn on every layer, because it shows through the gaps in a mid-height layer's sparse infill.
+  - On the rover body this draws 476,000 beads instead of 743,000, and runs the vertex shader about 3.8 million times per frame instead of 17.8 million.
 
 ## Mesh health (M5): floating parts and splitting
 
