@@ -12,8 +12,8 @@ android {
         applicationId = "org.mobileslicer.app"
         minSdk = 29
         targetSdk = 36
-        versionCode = 15
-        versionName = "0.8.0-m8a"
+        versionCode = 16
+        versionName = "0.8.1-m8b"
         ndk { abiFilters += "arm64-v8a" }
     }
 

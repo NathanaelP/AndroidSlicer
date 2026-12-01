@@ -103,6 +103,38 @@ class SettingsResolverTest {
             .put("settings", org.json.JSONObject(p.settings))
         File("build").mkdirs()
         File("build/m8-exit-profile.json").writeText(o.toString(1))
+        // Part 2: settings only the full list offers.
+        val more = mapOf(
+            "retraction_amount" to 1.0,
+            "retraction_hop_enabled" to true,
+            "retraction_hop" to 0.4,
+            "cool_fan_speed" to 70.0,
+            "ironing_enabled" to true,
+        )
+        val p2 = SettingsResolver(catalog, catalog.presets.first { it.quality == "Normal" }, more).profile()
+        File("build/m8-exit-profile-2.json").writeText(
+            org.json.JSONObject().put("id", p2.id).put("name", p2.name).put("quality", p2.quality).put("machine", p2.machine)
+                .put("material", p2.material).put("material_density", p2.materialDensity)
+                .put("changes", org.json.JSONObject(more.mapValues { Py.str(it.value) }))
+                .put("settings", org.json.JSONObject(p2.settings)).toString(1)
+        )
+    }
+
+    /** The full settings list evaluates every setting's enabled and limit formulas; none may fail. */
+    @Test fun everyEnabledAndLimitFormulaEvaluates() {
+        val failures = mutableListOf<String>()
+        for (preset in catalog.presets) {
+            for (changes in listOf(emptyMap(), mapOf("support_enable" to true, "adhesion_type" to "raft", "magic_spiralize" to true))) {
+                val r = SettingsResolver(catalog, preset, changes)
+                for (d in catalog.settings.values) {
+                    for ((what, node) in listOf("enabled" to d.enabled, "min" to d.min, "max" to d.max, "min_warn" to d.minWarn, "max_warn" to d.maxWarn)) {
+                        if (node == null) continue
+                        try { r.evaluate(node) } catch (e: FormulaError) { failures += "${preset.id} ${d.key}.$what: ${e.message}" }
+                    }
+                }
+            }
+        }
+        assertTrue(failures.size.toString() + "\n" + failures.distinct().take(30).joinToString("\n"), failures.isEmpty())
     }
 
     @Test fun parsesUserValues() {

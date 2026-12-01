@@ -206,7 +206,9 @@ def check(profile: dict, gcode_lines: list[str]) -> list[tuple[bool, str]]:
     fan_at_0 = [v for (l, v) in fans if l == 0]
     expect(all(v == 255 * f("cool_fan_speed_0") / 100 for v in fan_at_0), f"fan {s['cool_fan_speed_0']}% on the first layer (found {fan_at_0})")
     fan_full = [v for (l, v) in fans if l == full_fan]
-    expect(255 * f("cool_fan_speed") / 100 in fan_full or any(l is not None and l < full_fan and v == 255 for (l, v) in fans),
+    target = 255 * f("cool_fan_speed") / 100
+    # The fan reaches its speed by the full-fan layer: at that layer, or already on an earlier one.
+    expect(target in fan_full or any(l is not None and l < full_fan and v in (target, 255) for (l, v) in fans),
            f"fan {s['cool_fan_speed']}% by layer {full_fan} (found {fan_full})")
 
     # On the bed

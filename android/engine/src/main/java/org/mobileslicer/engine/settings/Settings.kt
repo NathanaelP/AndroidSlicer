@@ -214,7 +214,9 @@ class SettingsResolver(
     fun evaluate(node: Node): Any? = evaluator.evaluate(node)
 
     /** Is [key] shown in Cura (its "enabled" formula)? Settings without one always are. */
-    fun enabled(key: String): Boolean = catalog[key]?.enabled?.let { Py.truthy(evaluate(it)) } ?: true
+    fun enabled(key: String): Boolean = catalog[key]?.enabled?.let {
+        try { Py.truthy(evaluate(it)) } catch (e: FormulaError) { true }
+    } ?: true
 
     /** A problem with [key]'s value: an error past min/max, or a warning past the warning limits. */
     fun check(key: String): Check? {

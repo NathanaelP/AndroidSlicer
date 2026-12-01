@@ -115,7 +115,15 @@ class SliceViewModel(app: Application) : AndroidViewModel(app) {
      * Changes a setting ([value] typed as the setting's type), or puts it back to the preset's value
      * when [value] is null. A change that breaks a formula is refused with a message.
      */
-    fun setSetting(key: String, value: Any?) = applyChanges { if (value == null) it - key else it + (key to value) }
+    fun setSetting(key: String, value: Any?) {
+        // Setting a value back to the preset's is the same as resetting it.
+        val same = value != null && try {
+            org.mobileslicer.engine.settings.Py.eq(value, resolver().withoutUser(key))
+        } catch (e: FormulaError) {
+            false
+        }
+        applyChanges { if (value == null || same) it - key else it + (key to value) }
+    }
 
     fun resetSettings() = applyChanges { emptyMap() }
 
