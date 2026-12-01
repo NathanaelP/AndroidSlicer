@@ -36,6 +36,9 @@ import org.mobileslicer.engine.Profile
 import org.mobileslicer.engine.SliceResult
 import org.mobileslicer.engine.Transform
 import org.mobileslicer.engine.settings.FormulaError
+import org.mobileslicer.engine.settings.ProfileFile
+import org.mobileslicer.engine.settings.UserProfile
+import java.util.UUID
 import org.mobileslicer.engine.settings.SettingsResolver
 import org.mobileslicer.app.settings.PrintSettings
 import android.content.Context
@@ -67,6 +70,9 @@ data class UiState(
     val profileId: String = "",
     /** Settings the user changed, on top of the preset: key to value, typed as the setting's type. */
     val changes: Map<String, Any?> = emptyMap(),
+    /** The user's own profiles (M9), and the one in use; null means Elegoo's presets plus loose changes. */
+    val userProfiles: List<UserProfile> = emptyList(),
+    val activeProfile: String? = null,
     val slice: SliceState = SliceState.Idle,
     val message: String? = null,
     /** Toolpaths of the last slice, read from its G-code; null until read, or after any change. */
@@ -85,12 +91,144 @@ class SliceViewModel(app: Application) : AndroidViewModel(app) {
     private val runner = EngineRunner(app)
     /** Presets and the user's changes, resolved on the device (M8). */
     val settings = PrintSettings(EngineRunner.loadCatalog(app), app.getSharedPreferences("settings", Context.MODE_PRIVATE))
-    private val _state = MutableStateFlow(settings.loadPresetId().let { presetId ->
-        UiState(profileId = presetId, changes = settings.load().let { saved ->
-            // Drop saved changes that no longer resolve (e.g. after an update).
-            try { settings.resolve(presetId, saved); saved } catch (e: FormulaError) { emptyMap() }
-        })
+    private val _state = MutableStateFlow(run {
+        val profiles = settings.loadProfiles()
+        val active = profiles.firstOrNull { it.id == settings.loadActive() }
+        val presetId = active?.presetId ?: settings.loadPresetId()
+        val saved = active?.changes ?: settings.load()
+        // Drop saved changes that no longer resolve (e.g. after an update).
+        val changes = try { settings.resolve(presetId, saved); saved } catch (e: FormulaError) { emptyMap() }
+        UiState(profileId = presetId, changes = changes, userProfiles = profiles, activeProfile = active?.id)
     })
+
+    /**
+     * Stores the preset and changes in [s]: in the active profile if there is one, otherwise as
+     * the loose changes on Elegoo's presets. Returns [s] with the profile list brought up to date.
+     */
+    private fun persistSettings(s: UiState): UiState {
+        val active = s.activeProfile ?: run {
+            settings.save(s.changes)
+            settings.savePresetId(s.profileId)
+            return s
+        }
+        val list = s.userProfiles.map { if (it.id == active) it.copy(presetId = s.profileId, changes = s.changes) else it }
+        settings.saveProfiles(list)
+        return s.copy(userProfiles = list)
+    }
+
+    private val cleared: (UiState) -> UiState = { it.copy(slice = SliceState.Idle, preview = null, showPreview = false) }
+
+    /** Saves the current preset and changes as a new profile named [name], and uses it. */
+    fun saveAsProfile(name: String) {
+        val s = _state.value
+        val p = UserProfile(UUID.randomUUID().toString(), uniqueName(name.trim().ifEmpty { "My profile" }), s.profileId, s.changes)
+        val list = s.userProfiles + p
+        settings.saveProfiles(list)
+        settings.saveActive(p.id)
+        _state.update { it.copy(userProfiles = list, activeProfile = p.id, message = "Saved as \"${p.name}\".") }
+    }
+
+    /** Uses profile [id], or Elegoo's presets with the loose changes when [id] is null. */
+    fun useProfile(id: String?) {
+        val s = _state.value
+        if (id == s.activeProfile) return
+        val p = s.userProfiles.firstOrNull { it.id == id }
+        val presetId = p?.presetId ?: settings.loadPresetId()
+        val changes = p?.changes ?: settings.load()
+        try {
+            settings.resolve(presetId, changes)
+        } catch (e: FormulaError) {
+            _state.update { it.copy(message = "That profile doesn't work with this version of the app: ${e.message}") }
+            return
+        }
+        settings.saveActive(p?.id)
+        _state.update { cleared(it.copy(activeProfile = p?.id, profileId = presetId, changes = changes)) }
+    }
+
+    fun renameProfile(id: String, name: String) {
+        val clean = name.trim().ifEmpty { return }
+        val list = _state.value.userProfiles.map { if (it.id == id) it.copy(name = uniqueName(clean, except = id)) else it }
+        settings.saveProfiles(list)
+        _state.update { it.copy(userProfiles = list) }
+    }
+
+    fun deleteProfile(id: String) {
+        if (_state.value.activeProfile == id) useProfile(null)
+        val list = _state.value.userProfiles.filter { it.id != id }
+        settings.saveProfiles(list)
+        _state.update { it.copy(userProfiles = list) }
+    }
+
+    private fun uniqueName(name: String, except: String? = null): String {
+        val taken = _state.value.userProfiles.filter { it.id != except }.map { it.name }.toSet()
+        if (name !in taken) return name
+        return (2..999).map { "$name ($it)" }.first { it !in taken }
+    }
+
+    fun profileFileName(id: String): String =
+        (_state.value.userProfiles.firstOrNull { it.id == id }?.name ?: "profile").replace(Regex("[^A-Za-z0-9 ._-]"), "_") + ".json"
+
+    /** Writes profile [id] to [uri] as a profile file. */
+    fun exportProfile(id: String, uri: Uri) {
+        val p = _state.value.userProfiles.firstOrNull { it.id == id } ?: return
+        val text = ProfileFile.encode(p, settings.catalog)
+        val resolver = getApplication<Application>().contentResolver
+        viewModelScope.launch {
+            val msg = try {
+                withContext(Dispatchers.IO) {
+                    resolver.openOutputStream(uri, "wt")?.use { it.write(text.toByteArray()) } ?: error("Couldn't open the destination.")
+                }
+                "Exported \"${p.name}\"."
+            } catch (e: Exception) {
+                "Couldn't export the profile: ${e.message}"
+            }
+            _state.update { it.copy(message = msg) }
+        }
+    }
+
+    /** Reads a profile file from [uri], adds it and uses it. */
+    fun importProfile(uri: Uri) {
+        val resolver = getApplication<Application>().contentResolver
+        viewModelScope.launch {
+            try {
+                val text = withContext(Dispatchers.IO) {
+                    resolver.openInputStream(uri)?.use { input ->
+                        // A profile is a few KB; refuse anything over 1 MB.
+                        val out = java.io.ByteArrayOutputStream()
+                        val buf = ByteArray(16 * 1024)
+                        while (true) {
+                            val n = input.read(buf)
+                            if (n < 0) break
+                            out.write(buf, 0, n)
+                            if (out.size() > (1 shl 20)) throw IllegalArgumentException("That file is too large to be a profile.")
+                        }
+                        out.toString(Charsets.UTF_8.name())
+                    } ?: throw IllegalArgumentException("Couldn't open the file.")
+                }
+                val d = ProfileFile.decode(text, settings.catalog, UUID.randomUUID().toString())
+                settings.resolve(d.profile.presetId, d.profile.changes)  // must work here
+                val p = d.profile.copy(name = uniqueName(d.profile.name))
+                val list = _state.value.userProfiles + p
+                settings.saveProfiles(list)
+                settings.saveActive(p.id)
+                _state.update {
+                    cleared(it.copy(
+                        userProfiles = list, activeProfile = p.id, profileId = p.presetId, changes = p.changes,
+                        message = "Imported \"${p.name}\"" + if (d.skipped.isEmpty()) "." else
+                            ", leaving out ${d.skipped.size} setting${if (d.skipped.size == 1) "" else "s"} this app doesn't know: ${d.skipped.take(3).joinToString()}.",
+                    ))
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: IllegalArgumentException) {
+                _state.update { it.copy(message = e.message) }
+            } catch (e: FormulaError) {
+                _state.update { it.copy(message = "That profile doesn't work with this version of the app: ${e.message}") }
+            } catch (e: Exception) {
+                _state.update { it.copy(message = "Couldn't import the profile: ${e.message}") }
+            }
+        }
+    }
 
     /** The chosen preset's material key, e.g. "pla". */
     fun materialId(s: UiState = _state.value): String = settings.catalog.preset(s.profileId).materialId
@@ -146,8 +284,7 @@ class SliceViewModel(app: Application) : AndroidViewModel(app) {
             _state.update { it.copy(message = "Couldn't use that value: ${e.message}") }
             return
         }
-        settings.save(next)
-        _state.update { it.copy(changes = next, slice = SliceState.Idle, preview = null, showPreview = false) }
+        _state.update { persistSettings(cleared(it.copy(changes = next))) }
     }
 
     /** Changed settings whose values are out of range: (key, check). Errors block slicing. */
@@ -177,9 +314,9 @@ class SliceViewModel(app: Application) : AndroidViewModel(app) {
             _state.update { it.copy(message = "Your changed settings don't work with that preset: ${e.message}") }
             return
         }
-        settings.savePresetId(id)
-        _state.update { it.copy(profileId = id, slice = SliceState.Idle, preview = null, showPreview = false) }
+        _state.update { persistSettings(cleared(it.copy(profileId = id))) }
     }
+
 
     /** Objects outside the build volume. */
     fun outOfBounds(s: UiState = _state.value): List<SceneObject> = volume(s).let { v -> s.scene.objects.filter { !it.fits(v) } }

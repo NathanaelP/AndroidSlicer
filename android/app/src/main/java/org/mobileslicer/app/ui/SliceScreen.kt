@@ -44,6 +44,8 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontFamily
@@ -77,6 +79,14 @@ fun SliceScreen(vm: SliceViewModel = viewModel(), pvm: PrinterViewModel = viewMo
     }
     val saveGcode = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("text/x.gcode")) { uri ->
         if (uri != null) vm.saveGcode(uri)
+    }
+    var exportId by remember { mutableStateOf<String?>(null) }
+    val exportProfile = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/json")) { uri ->
+        val id = exportId
+        if (uri != null && id != null) vm.exportProfile(id, uri)
+    }
+    val importProfile = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null) vm.importProfile(uri)
     }
     // Many file pickers don't know STL/OBJ types, so accept anything and check the content.
     val onOpen = { openModel.launch(arrayOf("*/*")) }
@@ -124,8 +134,12 @@ fun SliceScreen(vm: SliceViewModel = viewModel(), pvm: PrinterViewModel = viewMo
                     ObjectsCard(state, vm, onOpen)
                     if (state.scene.selected != null) SelectedCard(state, vm)
                     if (state.scene.objects.isNotEmpty()) {
+                        ProfilesCard(state, vm,
+                            onExport = { id -> exportId = id; exportProfile.launch(vm.profileFileName(id)) },
+                            onImport = { importProfile.launch(arrayOf("application/json", "text/plain", "*/*")) })
                         SettingsCard(state, vm)
                         AllSettingsCard(state, vm)
+                        GcodeCard(state, vm)
                         SliceCard(state, vm, onSave = { saveGcode.launch(vm.suggestedGcodeName()) })
                     }
                     PrinterCard(state, vm, printer, pvm)

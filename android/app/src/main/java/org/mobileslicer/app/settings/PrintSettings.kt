@@ -8,6 +8,10 @@ import org.mobileslicer.engine.settings.FormulaError
 import org.mobileslicer.engine.settings.Py
 import org.mobileslicer.engine.settings.SettingsCatalog
 import org.mobileslicer.engine.settings.SettingsResolver
+import org.mobileslicer.engine.settings.ProfileFile
+import org.mobileslicer.engine.settings.UserProfile
+import org.json.JSONArray
+import java.util.UUID
 
 /**
  * The quality presets plus the user's changed settings, resolved on the device.
@@ -64,7 +68,37 @@ class PrintSettings(val catalog: SettingsCatalog, private val prefs: SharedPrefe
         prefs.edit().putString(KEY, o.toString()).apply()
     }
 
+    // ------------------------------------------------------------------ the user's own profiles (M9)
+
+    fun loadProfiles(): List<UserProfile> {
+        val text = prefs.getString(KEY_PROFILES, null) ?: return emptyList()
+        return try {
+            val a = JSONArray(text)
+            (0 until a.length()).mapNotNull { i ->
+                try {
+                    ProfileFile.decode(a.getString(i), catalog, UUID.randomUUID().toString(), keepId = true).profile
+                } catch (e: IllegalArgumentException) {
+                    null
+                }
+            }
+        } catch (e: Exception) {
+            emptyList()
+        }
+    }
+
+    fun saveProfiles(list: List<UserProfile>) {
+        val a = JSONArray()
+        for (p in list) a.put(ProfileFile.encode(p, catalog, withId = true))
+        prefs.edit().putString(KEY_PROFILES, a.toString()).apply()
+    }
+
+    fun loadActive(): String? = prefs.getString(KEY_ACTIVE, null)
+
+    fun saveActive(id: String?) = prefs.edit().apply { if (id == null) remove(KEY_ACTIVE) else putString(KEY_ACTIVE, id) }.apply()
+
     private companion object {
+        const val KEY_PROFILES = "profiles"
+        const val KEY_ACTIVE = "active_profile"
         const val KEY = "changes"
         const val KEY_PRESET = "preset"
     }
