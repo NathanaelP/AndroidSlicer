@@ -53,15 +53,38 @@ fun SettingsCard(state: UiState, vm: SliceViewModel) = Section("Print settings")
     val running = state.slice is SliceState.Running
     Text("${p.machine} · ${p.material}", style = MaterialTheme.typography.bodySmall)
 
+    Text("Material", style = MaterialTheme.typography.labelLarge)
+    val material = vm.materialId(state)
+    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        for ((key, name) in vm.settings.materials) {
+            FilterChip(
+                selected = key == material,
+                onClick = { vm.selectMaterial(key) },
+                label = { Text(name.removePrefix("Generic ")) },
+                enabled = !running,
+            )
+        }
+    }
+    val temps = listOf("material_print_temperature", "material_print_temperature_layer_0", "material_bed_temperature", "material_bed_temperature_layer_0")
+        .filter { it in state.changes }
+    if (temps.isNotEmpty()) {
+        Text(
+            "Your changed temperatures apply to every material. Reset them to use each material's own.",
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.tertiary,
+        )
+    }
+
     Text("Quality", style = MaterialTheme.typography.labelLarge)
-    SingleChoiceSegmentedButtonRow {
-        vm.profiles.forEachIndexed { i, option ->
-            SegmentedButton(
+    val qualities = vm.qualityOptions(state)
+    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        for (option in qualities) {
+            FilterChip(
                 selected = option.id == state.profileId,
                 onClick = { vm.selectProfile(option.id) },
-                shape = SegmentedButtonDefaults.itemShape(i, vm.profiles.size),
+                label = { Text(option.name) },
                 enabled = !running,
-            ) { Text(option.name) }
+            )
         }
     }
 

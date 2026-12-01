@@ -68,7 +68,9 @@ sparse_fetch cura "$CURA_REPO" "$CURA_REF" \
   /resources/variants/elegoo/elegoo_neptune_4pro/ \
   /resources/quality/elegoo/neptune_4/
 sparse_fetch fdm_materials "$FDM_MATERIALS_REPO" "$FDM_MATERIALS_REF" \
-  /generic_pla_175.xml.fdm_material /LICENSE
+  /generic_pla_175.xml.fdm_material /generic_petg_175.xml.fdm_material \
+  /generic_abs_175.xml.fdm_material /generic_tpu_175.xml.fdm_material \
+  /generic_asa_175.xml.fdm_material /LICENSE
 git_fetch ultimaker-index "$ULTIMAKER_INDEX_REPO" "$ULTIMAKER_INDEX_REF"
 git_fetch scripta         "$SCRIPTA_REPO"         "$SCRIPTA_REF"
 git_fetch fmt             "$FMT_REPO"             "$FMT_REF"

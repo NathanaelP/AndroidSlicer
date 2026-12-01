@@ -14,8 +14,22 @@ import org.mobileslicer.engine.settings.SettingsResolver
  * Changes apply on top of whichever preset is chosen, as in Cura, and are kept between sessions.
  */
 class PrintSettings(val catalog: SettingsCatalog, private val prefs: SharedPreferences) {
-    /** Each preset as it comes, without changes: for the quality buttons. */
-    val presetProfiles: List<Profile> = catalog.presets.map { SettingsResolver(catalog, it).profile() }
+    /** Materials offered: (key, name), e.g. ("petg", "Generic PETG"), in the bundle's order. */
+    val materials: List<Pair<String, String>> = catalog.presets.distinctBy { it.materialId }.map { it.materialId to it.material }
+
+    private val presetCache = HashMap<String, Profile>()
+
+    /** The quality presets for [materialId] as they come, without changes, finest first: for the quality buttons. */
+    @Synchronized
+    fun presetsFor(materialId: String): List<Profile> = catalog.presets.filter { it.materialId == materialId }
+        .map { p -> presetCache.getOrPut(p.id) { SettingsResolver(catalog, p).profile() } }
+        .sortedBy { it.float("layer_height") ?: 0f }
+
+    /** The preset chosen last time, or Normal PLA. */
+    fun loadPresetId(): String = prefs.getString(KEY_PRESET, null)?.takeIf { id -> catalog.presets.any { it.id == id } }
+        ?: (catalog.preset("normal", "pla") ?: catalog.presets.first()).id
+
+    fun savePresetId(id: String) = prefs.edit().putString(KEY_PRESET, id).apply()
 
     private var cacheKey: Pair<String, Map<String, Any?>>? = null
     private var cached: Pair<SettingsResolver, Profile>? = null
@@ -52,5 +66,6 @@ class PrintSettings(val catalog: SettingsCatalog, private val prefs: SharedPrefe
 
     private companion object {
         const val KEY = "changes"
+        const val KEY_PRESET = "preset"
     }
 }

@@ -85,16 +85,25 @@ class SliceViewModel(app: Application) : AndroidViewModel(app) {
     private val runner = EngineRunner(app)
     /** Presets and the user's changes, resolved on the device (M8). */
     val settings = PrintSettings(EngineRunner.loadCatalog(app), app.getSharedPreferences("settings", Context.MODE_PRIVATE))
-    /** The presets without changes, finest layers first. */
-    val profiles: List<Profile> = settings.presetProfiles
-
-    private val _state = MutableStateFlow(
-        // Start on the middle preset (Normal) when there are several.
-        UiState(profileId = profiles.getOrNull(profiles.size / 2)?.id ?: "", changes = settings.load().let { saved ->
+    private val _state = MutableStateFlow(settings.loadPresetId().let { presetId ->
+        UiState(profileId = presetId, changes = settings.load().let { saved ->
             // Drop saved changes that no longer resolve (e.g. after an update).
-            try { settings.resolve(profiles[profiles.size / 2].id, saved); saved } catch (e: FormulaError) { emptyMap() }
+            try { settings.resolve(presetId, saved); saved } catch (e: FormulaError) { emptyMap() }
         })
-    )
+    })
+
+    /** The chosen preset's material key, e.g. "pla". */
+    fun materialId(s: UiState = _state.value): String = settings.catalog.preset(s.profileId).materialId
+
+    /** Quality presets for the chosen material, without changes, finest first. */
+    fun qualityOptions(s: UiState = _state.value): List<Profile> = settings.presetsFor(materialId(s))
+
+    /** Switches material, keeping the quality (layer height) chosen. */
+    fun selectMaterial(materialId: String) {
+        val q = settings.catalog.preset(_state.value.profileId).qualityId
+        val p = settings.catalog.preset(q, materialId) ?: settings.catalog.presets.firstOrNull { it.materialId == materialId } ?: return
+        selectProfile(p.id)
+    }
     val state: StateFlow<UiState> = _state
     private val history = History<Scene>()
     private var sliceJob: Job? = null
@@ -160,7 +169,17 @@ class SliceViewModel(app: Application) : AndroidViewModel(app) {
         return 2f * brim + 4f
     }
 
-    fun selectProfile(id: String) = _state.update { it.copy(profileId = id, slice = SliceState.Idle, preview = null, showPreview = false) }
+    fun selectProfile(id: String) {
+        if (id == _state.value.profileId) return
+        try {
+            settings.resolve(id, _state.value.changes)
+        } catch (e: FormulaError) {
+            _state.update { it.copy(message = "Your changed settings don't work with that preset: ${e.message}") }
+            return
+        }
+        settings.savePresetId(id)
+        _state.update { it.copy(profileId = id, slice = SliceState.Idle, preview = null, showPreview = false) }
+    }
 
     /** Objects outside the build volume. */
     fun outOfBounds(s: UiState = _state.value): List<SceneObject> = volume(s).let { v -> s.scene.objects.filter { !it.fits(v) } }

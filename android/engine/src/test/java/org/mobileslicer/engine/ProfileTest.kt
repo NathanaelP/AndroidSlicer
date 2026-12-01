@@ -7,15 +7,15 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.io.File
 
-/** Parses the profiles bundled in the app, built by profiles/build_profiles.py. */
+/** Parses the flat PLA profiles profiles/build_profiles.py writes for desktop tools (the app resolves from the bundle). */
 class ProfileTest {
-    private val profiles = File("src/main/assets/profiles").listFiles { f -> f.extension == "json" }!!
+    private val profiles = File("../../profiles/flat").listFiles { f -> f.extension == "json" && "-pla-" in f.name }!!
         .map { Profile.parseJson(it.readText()) }
         .sortedBy { it.float("layer_height") }
 
-    @Test fun threeQualityPresets() {
-        assertEquals(listOf("Fine", "Normal", "Fast"), profiles.map { it.quality })
-        assertEquals(listOf(0.1f, 0.15f, 0.2f), profiles.map { it.float("layer_height") })
+    @Test fun fourQualityPresets() {
+        assertEquals(listOf("Fine", "Normal", "Fast", "Extra Fast"), profiles.map { it.quality })
+        assertEquals(listOf(0.1f, 0.15f, 0.2f, 0.3f), profiles.map { it.float("layer_height") })
     }
 
     @Test fun completeAndSafe() {

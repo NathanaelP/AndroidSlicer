@@ -39,6 +39,9 @@ class SettingsLayer(val name: String, val values: Map<String, LayerValue>)
 
 class PresetDef(
     val id: String,
+    /** Quality key (fine, normal, fast, extra_fast) and material key (pla, petg, abs, tpu, asa). */
+    val qualityId: String,
+    val materialId: String,
     val quality: String,
     val material: String,
     val materialDensity: Double,
@@ -61,6 +64,10 @@ class SettingsCatalog(
     operator fun get(key: String): SettingDef? = settings[key]
 
     fun preset(id: String): PresetDef = presets.firstOrNull { it.id == id } ?: presets.first()
+
+    /** The preset for [qualityId] in [materialId], if there is one. */
+    fun preset(qualityId: String, materialId: String): PresetDef? =
+        presets.firstOrNull { it.qualityId == qualityId && it.materialId == materialId }
 
     /**
      * Reads a value typed by the user for [key] as the setting's type, or null if it isn't one.
@@ -130,6 +137,8 @@ class SettingsCatalog(
                     val tokens = p.optJSONObject("gcode_tokens") ?: JSONObject()
                     PresetDef(
                         id = p.getString("id"),
+                        qualityId = p.optString("quality_id", p.getString("id")),
+                        materialId = p.optString("material_id", "pla"),
                         quality = p.getString("quality"),
                         material = p.optString("material", ""),
                         materialDensity = p.optDouble("material_density", 1.24),
