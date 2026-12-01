@@ -436,7 +436,7 @@ def apply_start_slice_job(values: dict[str, Any], resolver: Resolver, quality_na
         values["material_print_temp_prepend"] = re.search(r"\{(%s)(,\s?\w+)?\}" % "|".join(hot), start) is None
     # Extra tokens Cura offers to start/end G-code.
     resolver.extra.update({
-        "material_id": "generic_pla_175",
+        "material_id": material.metadata.get("id", "generic_pla_175"),
         "material_type": material.metadata.get("material", ""),
         "material_name": f"{material.metadata.get('brand', '')} {material.metadata.get('material', '')}".strip(),
         "material_brand": material.metadata.get("brand", ""),
@@ -477,20 +477,31 @@ def to_engine_string(v: Any) -> str:
 
 @dataclass
 class Preset:
-    id: str
+    id: str                     # quality id: fine, normal, fast, extra_fast
     quality_file: str           # global quality, e.g. elegoo_n4_layer_0.20.inst.cfg
     material_quality_file: str  # e.g. pla/nozzle_0_40/elegoo_n4_pla_nozzle_0.40_layer_0.20.inst.cfg
+    material: str = "pla"       # material key: pla, petg, abs, tpu, asa
+
+    @property
+    def material_id(self) -> str:
+        return f"generic_{self.material}_175"
+
+    @property
+    def full_id(self) -> str:
+        return f"{MACHINE}-{self.material}-{self.id}"
 
 
 MACHINE = "elegoo_neptune_4pro"
 EXTRUDER = "elegoo_extruder_0"
 VARIANT = "variants/elegoo/elegoo_neptune_4pro/elegoo_neptune_4pro_0.40.inst.cfg"
-MATERIAL = "generic_pla_175.xml.fdm_material"
 QUALITY_DIR = "quality/elegoo/neptune_4"
+# Elegoo tunes these four layer heights for each material on the Neptune 4 (0.4 mm nozzle).
+QUALITIES = [("fine", "0.10"), ("normal", "0.15"), ("fast", "0.20"), ("extra_fast", "0.30")]
+# Generic 1.75 mm materials from Ultimaker's fdm_materials that Elegoo's profile has qualities for.
+MATERIALS = ["pla", "petg", "abs", "tpu", "asa"]
 PRESETS = [
-    Preset("fine", "elegoo_n4_layer_0.10.inst.cfg", "pla/nozzle_0_40/elegoo_n4_pla_nozzle_0.40_layer_0.10.inst.cfg"),
-    Preset("normal", "elegoo_n4_layer_0.15.inst.cfg", "pla/nozzle_0_40/elegoo_n4_pla_nozzle_0.40_layer_0.15.inst.cfg"),
-    Preset("fast", "elegoo_n4_layer_0.20.inst.cfg", "pla/nozzle_0_40/elegoo_n4_pla_nozzle_0.40_layer_0.20.inst.cfg"),
+    Preset(q, f"elegoo_n4_layer_{lh}.inst.cfg", f"{m}/nozzle_0_40/elegoo_n4_{m}_nozzle_0.40_layer_{lh}.inst.cfg", m)
+    for m in MATERIALS for q, lh in QUALITIES
 ]
 
 
@@ -523,7 +534,8 @@ def preset_stack(src: Path, preset: Preset, machine_chain: list[str]) -> PresetS
     """The settings layers above the definitions, highest priority first, like a Cura extruder stack."""
     res = src / "cura" / "resources"
     _, _, variant_values = read_cfg(res / VARIANT)
-    material = read_material(src / "fdm_materials" / MATERIAL, machine_chain)
+    material = read_material(src / "fdm_materials" / f"{preset.material_id}.xml.fdm_material", machine_chain)
+    material.metadata["id"] = preset.material_id
     q_general, q_meta, q_values = read_cfg(res / QUALITY_DIR / preset.quality_file)
     _, mq_meta, mq_values = read_cfg(res / QUALITY_DIR / preset.material_quality_file)
     if mq_meta.get("quality_type") != q_meta.get("quality_type"):
@@ -548,7 +560,7 @@ def build_preset(src: Path, preset: Preset) -> dict[str, Any]:
 
     layer_height = values["layer_height"]
     return {
-        "id": f"{MACHINE}-pla-{preset.id}",
+        "id": preset.full_id,
         "name": f"{quality_name} · {layer_height:g} mm",
         "quality": quality_name,
         "machine": str(values["machine_name"]),
@@ -559,7 +571,7 @@ def build_preset(src: Path, preset: Preset) -> dict[str, Any]:
             "fdm_materials": "5.13.0",
             "definitions": machine_chain + [EXTRUDER],
             "variant": Path(VARIANT).name,
-            "material": MATERIAL,
+            "material": f"{preset.material_id}.xml.fdm_material",
             "quality": [preset.quality_file, Path(preset.material_quality_file).name],
         },
         "settings": {k: to_engine_string(values[k]) for k in sorted(values)},
@@ -700,14 +712,16 @@ def build_bundle(src: Path) -> dict[str, Any]:
             layers.append({"name": layer.name, "values": values})
         m = stack.material.metadata
         presets.append({
-            "id": f"{MACHINE}-pla-{preset.id}",
+            "id": preset.full_id,
+            "quality_id": preset.id,
+            "material_id": preset.material,
             "quality": stack.quality_name,
             "material": f"{m.get('brand', '')} {m.get('material', '')}".strip(),
             "material_density": float(m.get("density", "1.24")),
             "layers": layers,
             # Extra tokens Cura offers to start/end G-code (see apply_start_slice_job).
             "gcode_tokens": {
-                "material_id": "generic_pla_175",
+                "material_id": preset.material_id,
                 "material_type": m.get("material", ""),
                 "material_name": f"{m.get('brand', '')} {m.get('material', '')}".strip(),
                 "material_brand": m.get("brand", ""),
@@ -744,7 +758,8 @@ def load_definition_chain_extruder(res: Path, extruder: str) -> tuple[list[str],
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     ap.add_argument("--src", type=Path, default=Path.home() / "mobileslicer-build" / "src")
-    ap.add_argument("--out", type=Path, default=REPO / "android" / "engine" / "src" / "main" / "assets" / "profiles")
+    # Flat profiles: for desktop tools and tests only; the app resolves from the bundle.
+    ap.add_argument("--out", type=Path, default=HERE / "flat")
     ap.add_argument("--bundle", type=Path, default=REPO / "android" / "engine" / "src" / "main" / "assets" / "settings" / f"{MACHINE}.json")
     args = ap.parse_args()
     args.out.mkdir(parents=True, exist_ok=True)

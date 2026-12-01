@@ -89,9 +89,11 @@ class ViewportRenderer(private val onStats: (RenderStats) -> Unit) : GLSurfaceVi
     private var flatProgram = 0
     private var pathProgram = 0
     private var beadVbo = 0
+    private var beadIbo = 0
     // Toolpaths on the GPU, for the preview they came from.
     private var pathFor: GcodePreview? = null
     private var segVbo = 0
+    private var pathBatches: PreviewBatches? = null
     private var travelVbo = 0
     private var bedVbo = 0
     private var gridVbo = 0
@@ -117,8 +119,14 @@ class ViewportRenderer(private val onStats: (RenderStats) -> Unit) : GLSurfaceVi
         modelProgram = program(MODEL_VS, MODEL_FS)
         flatProgram = program(FLAT_VS, FLAT_FS)
         pathProgram = program(PATH_VS, PATH_FS)
-        beadVbo = buffer(BEAD)
-        pathFor = null; segVbo = 0; travelVbo = 0
+        beadVbo = buffer(BEAD_CORNERS)
+        beadIbo = IntArray(1).also { glGenBuffers(1, it, 0) }[0]
+        glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, beadIbo)
+        val idx = ByteBuffer.allocateDirect(BEAD_INDICES.size * 2).order(ByteOrder.nativeOrder())
+        idx.asShortBuffer().put(BEAD_INDICES)
+        glBufferData(GL_ELEMENT_ARRAY_BUFFER, BEAD_INDICES.size * 2, idx, GL_STATIC_DRAW)
+        glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, 0)
+        pathFor = null; pathBatches = null; segVbo = 0; travelVbo = 0
         bedVbo = 0; gridVbo = 0; volumeVbo = 0
         uploaded.clear(); geometryFor = null
         glEnable(GL_DEPTH_TEST)
@@ -205,17 +213,19 @@ class ViewportRenderer(private val onStats: (RenderStats) -> Unit) : GLSurfaceVi
         val data = p.data
         if (pathFor !== data) {
             for (vbo in intArrayOf(segVbo, travelVbo)) if (vbo != 0) glDeleteBuffers(1, intArrayOf(vbo), 0)
-            segVbo = upload(data.segments)
+            // Grouped by type and layer, so hidden-inside moves can be skipped (see PreviewBatches).
+            val batches = PreviewBatches.of(data)
+            segVbo = upload(batches.segments)
             travelVbo = upload(data.travels)
+            pathBatches = batches
             pathFor = data
         }
         if (data.layers.isEmpty()) return
         val from = p.fromLayer.coerceIn(0, data.layers.lastIndex)
         val to = p.toLayer.coerceIn(from, data.layers.lastIndex)
-        val first = data.layers[from].firstSegment
-        val count = data.layers[to].let { it.firstSegment + it.segmentCount } - first
+        val draws = pathBatches?.draws(from, to, p.visible).orEmpty()
 
-        if (count > 0 && segVbo != 0) {
+        if (draws.isNotEmpty() && segVbo != 0) {
             glUseProgram(pathProgram)
             glUniformMatrix4fv(glGetUniformLocation(pathProgram, "uMvp"), 1, false, viewProj, 0)
             glUniformMatrix4fv(glGetUniformLocation(pathProgram, "uView"), 1, false, view, 0)
@@ -225,16 +235,20 @@ class ViewportRenderer(private val onStats: (RenderStats) -> Unit) : GLSurfaceVi
             glBindBuffer(GL_ARRAY_BUFFER, beadVbo)
             glEnableVertexAttribArray(0)
             glVertexAttribPointer(0, 3, GL_FLOAT, false, 12, 0)
+            glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, beadIbo)
             glBindBuffer(GL_ARRAY_BUFFER, segVbo)
-            // Instance attributes start at the first visible layer's first move (ES 3.0 has no base instance).
-            val base = first * GcodePreview.SEGMENT_BYTES
             glEnableVertexAttribArray(1)
-            glVertexAttribPointer(1, 4, GL_FLOAT, false, GcodePreview.SEGMENT_BYTES, base)
             glVertexAttribDivisor(1, 1)
             glEnableVertexAttribArray(2)
-            glVertexAttribPointer(2, 4, GL_FLOAT, false, GcodePreview.SEGMENT_BYTES, base + 16)
             glVertexAttribDivisor(2, 1)
-            glDrawArraysInstanced(GL_TRIANGLES, 0, BEAD.size / 3, count)
+            for (d in draws) {
+                // Instance attributes start at the draw's first move (ES 3.0 has no base instance).
+                val base = d.first * GcodePreview.SEGMENT_BYTES
+                glVertexAttribPointer(1, 4, GL_FLOAT, false, GcodePreview.SEGMENT_BYTES, base)
+                glVertexAttribPointer(2, 4, GL_FLOAT, false, GcodePreview.SEGMENT_BYTES, base + 16)
+                glDrawElementsInstanced(GL_TRIANGLES, BEAD_INDICES.size, GL_UNSIGNED_SHORT, 0, d.count)
+            }
+            glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, 0)
             glVertexAttribDivisor(1, 0); glVertexAttribDivisor(2, 0)
             glDisableVertexAttribArray(1); glDisableVertexAttribArray(2); glDisableVertexAttribArray(0)
             glBindBuffer(GL_ARRAY_BUFFER, 0)
@@ -453,15 +467,34 @@ class ViewportRenderer(private val onStats: (RenderStats) -> Unit) : GLSurfaceVi
          * top ridge, right edge, bottom) swept along the move. Each corner is
          * (along 0..1, across -1..1, up 0..1).
          */
-        val BEAD: FloatArray = run {
-            val ring = listOf(-1f to 0.5f, 0f to 1f, 1f to 0.5f, 0f to 0f)
-            val out = ArrayList<Float>()
-            for (i in ring.indices) {
-                val (a, ah) = ring[i]; val (b, bh) = ring[(i + 1) % ring.size]
-                val q = listOf(floatArrayOf(0f, a, ah), floatArrayOf(1f, a, ah), floatArrayOf(1f, b, bh), floatArrayOf(0f, b, bh))
-                for (k in intArrayOf(0, 1, 2, 0, 2, 3)) out += q[k].toList()
+        /** The bead's diamond cross-section: (across, up) corners. */
+        private val RING = listOf(-1f to 0.5f, 0f to 1f, 1f to 0.5f, 0f to 0f)
+
+        /**
+         * The bead's 8 distinct corners (along, across, up): the ring at the start (0-3) and end (4-7).
+         * Drawn through [BEAD_INDICES], so each corner is shaded once per move, not once per triangle;
+         * the fragment shader works out flat normals itself, so sharing corners changes nothing on screen.
+         */
+        val BEAD_CORNERS: FloatArray = FloatArray(24).also { out ->
+            for (end in 0..1) for ((i, c) in RING.withIndex()) {
+                val k = (end * 4 + i) * 3
+                out[k] = end.toFloat(); out[k + 1] = c.first; out[k + 2] = c.second
             }
-            out.toFloatArray()
+        }
+
+        /** Two triangles per side of the diamond tube, 8 triangles. */
+        val BEAD_INDICES: ShortArray = ShortArray(24).also { out ->
+            var n = 0
+            for (i in 0 until 4) {
+                val j = (i + 1) % 4
+                val q = intArrayOf(i, 4 + i, 4 + j, j)  // start a, end a, end b, start b
+                for (k in intArrayOf(0, 1, 2, 0, 2, 3)) out[n++] = q[k].toShort()
+            }
+        }
+
+        /** The same bead as a plain triangle list (for tools and tests). */
+        val BEAD: FloatArray = FloatArray(BEAD_INDICES.size * 3).also { out ->
+            for ((n, idx) in BEAD_INDICES.withIndex()) for (c in 0..2) out[n * 3 + c] = BEAD_CORNERS[idx * 3 + c]
         }
 
         /** Colours per MoveType, in its order; the usual slicer colours. */

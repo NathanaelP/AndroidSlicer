@@ -24,6 +24,11 @@ CASES = [
     ("normal", {"adhesion_type": "none", "top_layers": "8", "infill_sparse_density": "0", "magic_spiralize": "True"}),
     # The device test that showed patchy normal supports (2026-11-30).
     ("normal", {"support_enable": "True", "support_type": "everywhere", "z_seam_type": "random"}),
+    # Other materials (M9).
+    ("petg:normal", {"support_enable": "True", "cool_fan_speed": "40"}),
+    ("tpu:fast", {"retraction_amount": "0.8", "speed_print": "30"}),
+    ("abs:fine", {"adhesion_type": "brim", "material_bed_temperature": "100"}),
+    ("asa:extra_fast", {}),
 ]
 
 
@@ -31,16 +36,17 @@ def main() -> int:
     src = Path.home() / "mobileslicer-build" / "src"
     out = bp.REPO / "android" / "engine" / "src" / "test" / "resources" / "resolver-cases.json"
     chain, definitions = bp.load_definitions(src)
-    presets = {p.id: p for p in bp.PRESETS}
+    presets = {f"{p.material}:{p.id}": p for p in bp.PRESETS}
     cases = []
     for preset_id, changes in CASES:
-        stack = bp.preset_stack(src, presets[preset_id], chain)
+        preset = presets[preset_id if ":" in preset_id else f"pla:{preset_id}"]
+        stack = bp.preset_stack(src, preset, chain)
         resolver = bp.Resolver(definitions, [bp.Layer("user", changes)] + stack.layers)
         values = resolver.all_values()
         bp.apply_start_slice_job(values, resolver, stack.quality_name, stack.material)
         user = {k: resolver.convert(k, v) for k, v in changes.items()}
         cases.append({
-            "preset": f"{bp.MACHINE}-pla-{preset_id}",
+            "preset": preset.full_id,
             "user": user,
             "settings": {k: bp.to_engine_string(values[k]) for k in sorted(values)},
         })

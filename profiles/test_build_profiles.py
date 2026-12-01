@@ -85,7 +85,8 @@ class RealProfilesTest(unittest.TestCase):
 
     @classmethod
     def setUpClass(cls):
-        cls.p = {p.id: bp.build_preset(SRC, p)["settings"] for p in bp.PRESETS}
+        cls.p = {p.id: bp.build_preset(SRC, p)["settings"] for p in bp.PRESETS if p.material == "pla" and p.id != "extra_fast"}
+        cls.m = {p.material: bp.build_preset(SRC, p) for p in bp.PRESETS if p.id == "normal"}
 
     def test_machine(self):
         s = self.p["fast"]
@@ -131,6 +132,28 @@ class RealProfilesTest(unittest.TestCase):
         # grid: infill_line_width * 100 / density * 2 = 0.47 * 100 / 15 * 2
         self.assertAlmostEqual(float(s["infill_line_distance"]), 0.47 * 100 / 15 * 2)
         self.assertEqual((s["retraction_amount"], s["retraction_retract_speed"]), ("0.5", "45"))
+
+    def test_materials(self):
+        """Each material brings its own temperatures (fdm_materials) and Elegoo's tuning for it."""
+        expect = {  # nozzle, bed, density, name
+            "pla": (200, 60, 1.24, "Generic PLA"),
+            "petg": (215, 70, 1.27, "Generic PETG"),
+            "abs": (230, 80, 1.1, "Generic ABS"),
+            "tpu": (228, 0, 1.22, "Generic TPU 95A"),
+            "asa": (240, 90, 1.07, "Generic ASA"),
+        }
+        for key, (nozzle, bed, density, name) in expect.items():
+            prof = self.m[key]
+            s = prof["settings"]
+            self.assertEqual(float(s["material_print_temperature"]), nozzle, key)
+            self.assertEqual(float(s["material_bed_temperature"]), bed, key)
+            self.assertEqual(prof["material_density"], density, key)
+            self.assertEqual(prof["material"], name, key)
+            self.assertEqual(prof["id"], f"elegoo_neptune_4pro-{key}-normal")
+            self.assertIn(f"M109 S{max(nozzle, 210) if key == 'pla' else nozzle}", s["machine_start_gcode"].replace(".0", ""), key)
+        # Elegoo's PETG tuning: brim 6 mm (PLA keeps 5).
+        self.assertEqual(float(self.m["petg"]["settings"]["brim_width"]), 6)
+        self.assertEqual(float(self.m["pla"]["settings"]["brim_width"]), 5)
 
 
 if __name__ == "__main__":

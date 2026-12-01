@@ -11,12 +11,13 @@ import java.io.File
 
 class SettingsResolverTest {
     private val catalog = SettingsCatalog.parse(File("src/main/assets/settings/elegoo_neptune_4pro.json").readText())
-    private val flat = File("src/main/assets/profiles").listFiles { f -> f.extension == "json" }!!
+    private val flat = File("../../profiles/flat").listFiles { f -> f.extension == "json" }!!
         .map { Profile.parseJson(it.readText()) }
 
     /** With no changes, the app must produce exactly the profiles the desktop script built. */
     @Test fun reproducesTheDesktopProfiles() {
-        assertEquals(3, catalog.presets.size)
+        assertEquals(20, catalog.presets.size)
+        assertEquals(20, flat.size)
         for (expected in flat) {
             val got = SettingsResolver(catalog, catalog.preset(expected.id)).profile()
             assertEquals(expected.id, got.id)
@@ -32,7 +33,7 @@ class SettingsResolverTest {
     }
 
     @Test fun aChangeFlowsIntoDependentSettings() {
-        val normal = catalog.presets.first { it.quality == "Normal" }
+        val normal = catalog.preset("normal", "pla")!!
         val base = SettingsResolver(catalog, normal).profile()
         val r = SettingsResolver(catalog, normal, mapOf("infill_sparse_density" to 25.0, "material_print_temperature" to 215.0))
         val p = r.profile()
@@ -63,7 +64,7 @@ class SettingsResolverTest {
     }
 
     @Test fun enabledAndChecks() {
-        val normal = catalog.presets.first { it.quality == "Normal" }
+        val normal = catalog.preset("normal", "pla")!!
         assertFalse(SettingsResolver(catalog, normal).enabled("support_type"))
         assertTrue(SettingsResolver(catalog, normal, mapOf("support_enable" to true)).enabled("support_type"))
         val hot = SettingsResolver(catalog, normal, mapOf("material_print_temperature" to 400.0)).check("material_print_temperature")
@@ -95,7 +96,7 @@ class SettingsResolverTest {
             "adhesion_type" to "none",
             "wall_line_count" to 4L,
         )
-        val p = SettingsResolver(catalog, catalog.presets.first { it.quality == "Normal" }, changes).profile()
+        val p = SettingsResolver(catalog, catalog.preset("normal", "pla")!!, changes).profile()
         val o = org.json.JSONObject()
             .put("id", p.id).put("name", p.name).put("quality", p.quality).put("machine", p.machine)
             .put("material", p.material).put("material_density", p.materialDensity)
@@ -111,7 +112,7 @@ class SettingsResolverTest {
             "cool_fan_speed" to 70.0,
             "ironing_enabled" to true,
         )
-        val p2 = SettingsResolver(catalog, catalog.presets.first { it.quality == "Normal" }, more).profile()
+        val p2 = SettingsResolver(catalog, catalog.preset("normal", "pla")!!, more).profile()
         File("build/m8-exit-profile-2.json").writeText(
             org.json.JSONObject().put("id", p2.id).put("name", p2.name).put("quality", p2.quality).put("machine", p2.machine)
                 .put("material", p2.material).put("material_density", p2.materialDensity)

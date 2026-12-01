@@ -35,6 +35,17 @@ Since M2 the profiles come from Cura's own Elegoo Neptune 4 Pro definitions, wit
   - Any change clears the slice and preview, like a model change.
 - **Exit test on a desktop, part 1** (`tools/m8_settings_exit.sh`): the app's resolver applies layer height 0.25 mm, nozzle 215 °C, bed 65 °C, supports on, adhesion none and 4 walls. The script slices a T-shaped model with the desktop engine and finds each change in the G-code; the G-code also passes all 21 profile checks.
 
+## Materials (M9, part 1)
+
+- **Five materials:** Generic PLA, PETG, ABS, TPU 95A and ASA (1.75 mm, from Ultimaker's `fdm_materials` at the pinned 5.13.0), each with Elegoo's own Neptune 4 tuning for it. For example, PETG gets a 6 mm brim and the regular fan at half speed.
+- **Four qualities per material:** Fine 0.10 mm, Normal 0.15 mm, Fast 0.20 mm and the new Extra Fast 0.30 mm, the layer heights Elegoo tunes for every material. That makes 20 presets in the settings bundle (389 KB).
+- **Print settings card:** material chips above the quality chips. Switching material keeps the quality; switching quality keeps the material; both are remembered between sessions. Your changed settings stay on top, as in Cura. If you changed a temperature, the card notes that it applies to every material until reset.
+- Everything that follows the material now does: temperatures in the start G-code, the safety check's minimum nozzle temperature, the filament weight estimate (each material's density) and the material name in the slice card.
+- **Checks:**
+  - The app's resolver reproduces all 20 desktop profiles exactly, all 736 settings each, and matches the desktop resolver in 4 more cases with changes on PETG, TPU, ABS and ASA (11 in all).
+  - Each of the 20 profiles slices a 60 mm cube on the desktop engine and passes all 21 G-code checks. The fan check now accepts anything between Cura's regular and maximum fan speeds, as Cura varies it with layer time.
+- The flat per-preset profiles moved out of the app to `profiles/flat/`: the app has resolved settings from the bundle since M8, and the flat files are only for desktop tools and tests.
+
 ## Print settings (M8, part 2): every setting
 
 - **All settings card**, below Print settings: the 549 settings Cura lists that the app can edit (numbers, on/off, choices), in Cura's categories and order, with sub-settings indented.
@@ -78,6 +89,10 @@ Since M2 the profiles come from Cura's own Elegoo Neptune 4 Pro definitions, wit
   - A Preview card to switch between models and toolpaths, turn each move type and travel on or off (with each type's share of the path), and show only the selected layer.
   - The preview opens by itself after slicing. Any change to the scene or the profile clears it, as it clears the slice.
 - The slice card's print time and filament figures are the engine's estimates, as before.
+- **Faster drawing for big jobs** (0.9.1, after the rover body test: 743,307 moves, 26 MB of G-code, laggy on the tablet):
+  - Each move's bead is drawn from its 8 distinct corners through an index list, instead of 24 separate vertices. The lighting was already worked out per pixel, so the picture is identical (all 8 preview test scenes match pixel for pixel), with about a third of the vertex work.
+  - The renderer regroups the moves by type and layer when it uploads them (`PreviewBatches`), so each type is one draw over its own layers. Inner walls below the top layer shown are skipped while the outer wall and skin are drawn: the outer wall covers their sides and the layers above cover their tops. Renders with and without the skip differ in under 0.03% of pixels (edge noise), seen from above, from below and cut at mid-height. Infill is still drawn on every layer, because it shows through the gaps in a mid-height layer's sparse infill.
+  - On the rover body this draws 476,000 beads instead of 743,000, and runs the vertex shader about 3.8 million times per frame instead of 17.8 million.
 
 ## Mesh health (M5): floating parts and splitting
 

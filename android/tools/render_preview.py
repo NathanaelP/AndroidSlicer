@@ -136,14 +136,19 @@ try {
     gl.uniform3fv(gl.getUniformLocation(path, 'uColors'), new Float32Array(pv.colors));
     gl.uniform1fv(gl.getUniformLocation(path, 'uVisible'), new Float32Array(pv.visible));
     gl.uniform1f(gl.getUniformLocation(path, 'uTopZ'), pv.topZ);
-    const bead = buf(new Float32Array(pv.bead));
+    const bead = buf(new Float32Array(pv.beadCorners));
+    const beadIdx = gl.createBuffer(); gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, beadIdx);
+    gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, new Uint16Array(pv.beadIndices), gl.STATIC_DRAW);
     gl.bindBuffer(gl.ARRAY_BUFFER, bead); gl.enableVertexAttribArray(0); gl.vertexAttribPointer(0, 3, gl.FLOAT, false, 12, 0);
     const seg = buf(bytes(pathB64.segments));
-    const base = pv.first * 32;
     gl.bindBuffer(gl.ARRAY_BUFFER, seg);
-    gl.enableVertexAttribArray(1); gl.vertexAttribPointer(1, 4, gl.FLOAT, false, 32, base); gl.vertexAttribDivisor(1, 1);
-    gl.enableVertexAttribArray(2); gl.vertexAttribPointer(2, 4, gl.FLOAT, false, 32, base + 16); gl.vertexAttribDivisor(2, 1);
-    gl.drawArraysInstanced(gl.TRIANGLES, 0, pv.bead.length / 3, pv.count);
+    gl.enableVertexAttribArray(1); gl.vertexAttribDivisor(1, 1);
+    gl.enableVertexAttribArray(2); gl.vertexAttribDivisor(2, 1);
+    for (const [first, count] of pv.draws) {  // one per move type, as PreviewBatches groups them
+      gl.vertexAttribPointer(1, 4, gl.FLOAT, false, 32, first * 32);
+      gl.vertexAttribPointer(2, 4, gl.FLOAT, false, 32, first * 32 + 16);
+      gl.drawElementsInstanced(gl.TRIANGLES, pv.beadIndices.length, gl.UNSIGNED_SHORT, 0, count);
+    }
     gl.vertexAttribDivisor(1, 0); gl.vertexAttribDivisor(2, 0); gl.disableVertexAttribArray(1); gl.disableVertexAttribArray(2);
     if (pv.travelCount > 0) {
       gl.useProgram(flat);

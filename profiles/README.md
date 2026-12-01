@@ -1,6 +1,6 @@
 # Printer profiles (milestone M2)
 
-MobileSlicer's profiles are built on a desktop, from Cura's own definitions, before each release. The app ships the results as flat JSON files in `android/engine/src/main/assets/profiles/`.
+MobileSlicer's profiles are built on a desktop, from Cura's own definitions, before each release. The app ships a settings bundle (`android/engine/src/main/assets/settings/`) and resolves settings itself; flat per-preset files for desktop tools go to `profiles/flat/`.
 
 ## Why
 
@@ -52,11 +52,11 @@ All three presets use the same Neptune 4 Pro settings:
 
 ```sh
 engine/fetch-sources.sh                          # Cura 5.13.0 files and fdm_materials 5.13.0
-python3 profiles/build_profiles.py               # writes android/engine/src/main/assets/profiles/*.json
+python3 profiles/build_profiles.py               # writes the app's settings bundle and profiles/flat/*.json
 python3 -m unittest discover -s profiles         # 13 tests
-python3 profiles/slice_desktop.py android/engine/src/main/assets/profiles/elegoo_neptune_4pro-pla-fast.json \
+python3 profiles/slice_desktop.py profiles/flat/elegoo_neptune_4pro-pla-fast.json \
   engine/test/cube20.stl cube.gcode --scale 2.5
-python3 profiles/check_gcode.py android/engine/src/main/assets/profiles/elegoo_neptune_4pro-pla-fast.json cube.gcode
+python3 profiles/check_gcode.py profiles/flat/elegoo_neptune_4pro-pla-fast.json cube.gcode
 ```
 
 ## Desktop results

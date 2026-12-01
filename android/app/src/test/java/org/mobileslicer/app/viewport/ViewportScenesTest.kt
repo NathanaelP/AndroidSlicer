@@ -61,11 +61,13 @@ class ViewportScenesTest {
         }
 
         data class Item(val o: SceneObject, val color: String)
-        data class Preview(val from: Int, val to: Int, val travel: Boolean, val hide: Set<MoveType> = emptySet())
+        data class Preview(val from: Int, val to: Int, val travel: Boolean, val hide: Set<MoveType> = emptySet(), val skipHidden: Boolean = true)
         data class Scene(val name: String, val camera: OrbitCamera, val items: List<Item>, val preview: Preview? = null)
         // The sliced 20 mm cube (desktop engine, Normal profile), centred on the bed.
         val gcode = GcodePreview.read(File("../engine/src/test/resources/cube20-normal.gcode"), 1.75f)
-        File("build/preview-segments.bin").writeBytes(ByteArray(gcode.segments.limit()).also { gcode.segments.duplicate().get(it) })
+        // Uploaded as the renderer does: grouped by type and layer.
+        val batches = PreviewBatches.of(gcode)
+        File("build/preview-segments.bin").writeBytes(ByteArray(batches.segments.limit()).also { batches.segments.duplicate().get(it) })
         File("build/preview-travels.bin").writeBytes(ByteArray(gcode.travels.limit()).also { gcode.travels.duplicate().get(it) })
         val cubeOnBed = Bounds(107.5f, 105f, 0f, 127.5f, 125f, 20f)
         val scenes = listOf(
@@ -85,6 +87,15 @@ class ViewportScenesTest {
             Scene("hole-outline", OrbitCamera.framing(obj(1, open).bounds, yaw = -2.3f, pitch = 0.45f), listOf(Item(obj(1, open), "amber"))),
             Scene("hole-outline-behind", OrbitCamera.framing(obj(1, open).bounds, yaw = 0.8f, pitch = 0.45f), listOf(Item(obj(1, open), "selected"))),
             Scene("preview-all", OrbitCamera.framing(cubeOnBed, yaw = -1.1f, pitch = 0.5f), emptyList(), Preview(0, gcode.layers.lastIndex, false)),
+            // The same with nothing skipped: must look the same (tools/render_preview.py compares them).
+            Scene("preview-all-unskipped", OrbitCamera.framing(cubeOnBed, yaw = -1.1f, pitch = 0.5f), emptyList(),
+                Preview(0, gcode.layers.lastIndex, false, skipHidden = false)),
+            Scene("preview-layer-90", OrbitCamera.framing(cubeOnBed, yaw = -1.1f, pitch = 0.5f), emptyList(), Preview(0, 90, false)),
+            Scene("preview-layer-90-unskipped", OrbitCamera.framing(cubeOnBed, yaw = -1.1f, pitch = 0.5f), emptyList(),
+                Preview(0, 90, false, skipHidden = false)),
+            Scene("preview-from-below", OrbitCamera.framing(cubeOnBed, yaw = -1.1f, pitch = -0.6f), emptyList(), Preview(0, gcode.layers.lastIndex, false)),
+            Scene("preview-from-below-unskipped", OrbitCamera.framing(cubeOnBed, yaw = -1.1f, pitch = -0.6f), emptyList(),
+                Preview(0, gcode.layers.lastIndex, false, skipHidden = false)),
             Scene("preview-layer-40", OrbitCamera.framing(cubeOnBed, yaw = -1.1f, pitch = 0.75f), emptyList(), Preview(0, 40, true)),
             Scene("preview-walls-only", OrbitCamera.framing(cubeOnBed, yaw = -1.1f, pitch = 0.5f), emptyList(),
                 Preview(0, 60, false, setOf(MoveType.FILL, MoveType.SKIN))),
@@ -104,12 +115,13 @@ class ViewportScenesTest {
             }
             val pv = s.preview?.let { p ->
                 val l = gcode.layers
-                val first = l[p.from].firstSegment; val count = l[p.to].firstSegment + l[p.to].segmentCount - first
+                val vis = BooleanArray(MoveType.entries.size) { MoveType.entries[it] !in p.hide }
+                val draws = batches.draws(p.from, p.to, vis, p.skipHidden).joinToString(",", "[", "]") { "[${it.first},${it.count}]" }
                 val t0 = l[p.from].firstTravel; val tn = l[p.to].firstTravel + l[p.to].travelCount - t0
                 val visible = MoveType.entries.joinToString(",", "[", "]") { if (it in p.hide) "0" else "1" }
                 ""","preview":{"segments":"${File("build/preview-segments.bin").absolutePath}","travels":"${File("build/preview-travels.bin").absolutePath}",""" +
-                    """"first":$first,"count":$count,"travelFirst":$t0,"travelCount":${if (p.travel) tn else 0},"topZ":${l[p.to].z},"visible":$visible,""" +
-                    """"bead":${arr(ViewportRenderer.BEAD)},"colors":${arr(ViewportRenderer.PATH_COLORS)},"travelColor":${arr(ViewportRenderer.TRAVEL_COLOR)}}"""
+                    """"draws":$draws,"travelFirst":$t0,"travelCount":${if (p.travel) tn else 0},"topZ":${l[p.to].z},"visible":$visible,""" +
+                    """"beadCorners":${arr(ViewportRenderer.BEAD_CORNERS)},"beadIndices":${ViewportRenderer.BEAD_INDICES.joinToString(",", "[", "]")},"colors":${arr(ViewportRenderer.PATH_COLORS)},"travelColor":${arr(ViewportRenderer.TRAVEL_COLOR)}}"""
             } ?: ""
             """  {"name":"${s.name}","bed":[${v.width},${v.depth},${v.height}],"viewProj":${arr(viewProj)},"view":${arr(s.camera.view())},"items":$items$pv}"""
         }

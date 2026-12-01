@@ -200,10 +200,5 @@ class EngineRunner(private val context: Context) {
             }
         }
 
-        fun loadProfiles(context: Context): List<Profile> =
-            context.assets.list("profiles").orEmpty()
-                .filter { it.endsWith(".json") }
-                .map { name -> context.assets.open("profiles/$name").use { Profile.parseJson(it.reader().readText()) } }
-                .sortedBy { it.float("layer_height") ?: 0f }
     }
 }

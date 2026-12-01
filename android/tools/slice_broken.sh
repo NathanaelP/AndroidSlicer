@@ -9,7 +9,7 @@ here=$(cd "$(dirname "$0")/.." && pwd)
 root=$(cd "$here/.." && pwd)
 in="$here/engine/build/broken-out"
 out="$here/engine/build/broken-gcode"
-profile="$here/engine/src/main/assets/profiles/elegoo_neptune_4pro-pla-normal.json"
+profile="$here/../profiles/flat/elegoo_neptune_4pro-pla-normal.json"
 mkdir -p "$out"
 fail=0
 for stl in "$in"/*.stl; do
