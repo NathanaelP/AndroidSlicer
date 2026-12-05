@@ -101,7 +101,14 @@ fun SliceScreen(vm: SliceViewModel = viewModel(), pvm: PrinterViewModel = viewMo
     Scaffold(
         topBar = {
             TopAppBar(
-                title = { Text("MobileSlicer") },
+                title = {
+                    Row(verticalAlignment = Alignment.Bottom, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text("MobileSlicer")
+                        // The installed version, so it's clear which build is on the device.
+                        Text(appVersion(), style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.padding(bottom = 3.dp))
+                    }
+                },
                 actions = {
                     TextButton(onClick = vm::undo, enabled = state.canUndo) { Text("Undo") }
                     TextButton(onClick = vm::redo, enabled = state.canRedo) { Text("Redo") }
@@ -524,4 +531,16 @@ private fun duration(seconds: Long): String {
     val h = seconds / 3600
     val m = (seconds % 3600) / 60
     return if (h > 0) "$h h $m min" else "$m min ${seconds % 60} s"
+}
+
+@Composable
+private fun appVersion(): String {
+    val context = androidx.compose.ui.platform.LocalContext.current
+    return remember {
+        try {
+            context.packageManager.getPackageInfo(context.packageName, 0).versionName ?: ""
+        } catch (e: Exception) {
+            ""
+        }
+    }
 }
