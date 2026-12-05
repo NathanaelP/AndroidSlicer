@@ -35,6 +35,17 @@ Since M2 the profiles come from Cura's own Elegoo Neptune 4 Pro definitions, wit
   - Any change clears the slice and preview, like a model change.
 - **Exit test on a desktop, part 1** (`tools/m8_settings_exit.sh`): the app's resolver applies layer height 0.25 mm, nozzle 215 °C, bed 65 °C, supports on, adhesion none and 4 walls. The script slices a T-shaped model with the desktop engine and finds each change in the G-code; the G-code also passes all 21 profile checks.
 
+## Your own profiles and G-code (M9, part 2)
+
+- **Profiles card** (above Print settings): **Elegoo presets** plus each profile you made, as chips.
+  - A profile is a name, a quality and material, and your changed settings. **Save as profile** keeps the current changes under a name; with a profile in use the button is **Duplicate**. **Rename**, **Delete** (asks first) and **Export** act on the profile in use; **Import** reads a profile file.
+  - While a profile is in use, every change (settings, material, quality, G-code) is saved to it. Choosing **Elegoo presets** goes back to the presets with the loose changes you had there.
+  - Profiles are kept on the device between sessions.
+- **Profile files** (`ProfileFile`): small JSON files, e.g. `PETG strong.json`, with the format name and version, the printer, the quality and material keys, and only the changed settings, as plain JSON values. Like Cura's own profiles they store only changes, so they follow updates to the base settings. Import checks the format, version and printer, gives the profile a new id and a unique name, leaves out settings this app doesn't know (and says which), and refuses a profile that doesn't resolve.
+- **Start and end G-code card**: both are editable, in a monospace field, with **Apply**, **Undo edits** and **Reset to Elegoo's**. Placeholders in braces are filled in when slicing, as Cura does: any setting, simple sums like `{machine_depth - 5}`, and `{if …}`/`{else}` blocks. A placeholder that can't be worked out is refused when you apply it, with the reason.
+  - That needs a parser on the device: `FormulaParser` reads the Python expressions Cura uses into the same trees the desktop script ships. It gives Python's own parse tree for all 2,087 formulas in Cura's definitions and Elegoo's quality files (the 3 with list comprehensions aren't accepted, and G-code doesn't need them).
+- **Exit test** (`tools/m9_profile_exit.sh`, `UserProfileTest`): a PETG Normal profile is duplicated and edited (4 walls, 25% infill, a start G-code line `M117 Printing {material_name} at {material_print_temperature + 5} C` and an end G-code beep), exported, and imported on "another device" (a separately loaded settings bundle). Both give the engine exactly the same 736 settings. Sliced on the desktop engine, the G-code has `M117 Printing Generic PETG at 220.0 C`, the beep at the end, PETG temperatures and 4 walls, and passes all 21 profile checks.
+
 ## Materials (M9, part 1)
 
 - **Five materials:** Generic PLA, PETG, ABS, TPU 95A and ASA (1.75 mm, from Ultimaker's `fdm_materials` at the pinned 5.13.0), each with Elegoo's own Neptune 4 tuning for it. For example, PETG gets a 6 mm brim and the regular fan at half speed.

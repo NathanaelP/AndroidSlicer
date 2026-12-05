@@ -173,6 +173,7 @@ class SettingsResolver(
     private val layers: List<SettingsLayer> =
         listOf(SettingsLayer("user", user.mapValues { LayerValue.Literal(it.value) })) + preset.layers
     private val cache = HashMap<String, Any?>()
+    private val parsedExpressions = HashMap<String, Node>()
     private val inProgress = HashSet<String>()
     private val extra = HashMap<String, Any?>()
 
@@ -324,9 +325,8 @@ class SettingsResolver(
 
     private fun gcodeExpression(expr: String): Any? {
         catalog.gcodeExpressions[expr]?.let { return evaluate(it) }
-        // A bare setting name needs no parsing.
-        if (expr.matches(Regex("[A-Za-z_][A-Za-z0-9_]*"))) return get(expr)
-        throw FormulaError("can't evaluate {$expr} in the start or end G-code")
+        // Placeholders the desktop script didn't see (edited G-code) are parsed here.
+        return evaluate(parsedExpressions.getOrPut(expr) { FormulaParser.parse(expr) })
     }
 
     private companion object {

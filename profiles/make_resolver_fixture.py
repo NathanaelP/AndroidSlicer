@@ -50,6 +50,20 @@ def main() -> int:
             "user": user,
             "settings": {k: bp.to_engine_string(values[k]) for k in sorted(values)},
         })
+    # Every formula's source text, for the app's own parser to match (FormulaParserTest).
+    sources = []
+    for key, d in definitions.items():
+        for prop in ("value", "resolve", "enabled", "minimum_value", "maximum_value", "minimum_value_warning", "maximum_value_warning"):
+            if isinstance(d.get(prop), str):
+                sources.append([key, prop, d[prop]])
+    for p in bp.PRESETS:
+        for layer in bp.preset_stack(src, p, chain).layers:
+            for key, raw in layer.values.items():
+                if raw.startswith("=") and key in definitions:
+                    sources.append([key, "layer", raw[1:]])
+    sources = [list(t) + [bp.formula_json(t[2])] for t in dict.fromkeys(tuple(x) for x in sources)]
+    (out.parent / "formula-sources.json").write_text(json.dumps(sources, indent=0) + "\n", encoding="utf-8")
+    print(f"formula-sources.json: {len(sources)} formulas")
     out.parent.mkdir(parents=True, exist_ok=True)
     out.write_text(json.dumps(cases, indent=0, ensure_ascii=False) + "\n", encoding="utf-8")
     print(f"{out.name}: {len(cases)} cases")
