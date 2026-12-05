@@ -22,6 +22,8 @@ data class SceneObject(
     val transform: Transform,
     val x: Float,
     val y: Float,
+    /** This object's own setting changes (M10), on top of the print settings; typed as each setting's type. */
+    val settings: Map<String, Any?> = emptyMap(),
 ) {
     /** Bounds after the transform, before moving it onto the bed. */
     val localBounds: Bounds by lazy { transformedBounds(mesh, transform) }
@@ -64,9 +66,10 @@ data class SceneObject(
      * stitching, which joins the open ends of each layer's outlines so walls
      * with gaps still print.
      */
-    fun toPlaced() = PlacedObject(
+    /** For the engine; [own] is this object's resolved settings that differ from the print settings. */
+    fun toPlaced(own: Map<String, String> = emptyMap()) = PlacedObject(
         mesh.stl, transform, x, y,
-        if (mesh.health.checked && !mesh.health.closed) mapOf("meshfix_extensive_stitching" to "True") else emptyMap(),
+        (if (mesh.health.checked && !mesh.health.closed) mapOf("meshfix_extensive_stitching" to "True") else emptyMap()) + own,
     )
 
     companion object { private const val EPS = 1e-3f }

@@ -27,6 +27,6 @@ fun SceneObject.splitInto(pieces: List<MeshInfo>, ids: List<Long>): List<SceneOb
     val ext = name.substringAfterLast('.', "").let { if (it.isEmpty()) "" else ".$it" }
     return pieces.mapIndexed { i, m ->
         val pb = transformedBounds(m, transform)
-        SceneObject(ids[i], "$base (${i + 1})$ext", m, transform, (pb.minX + pb.maxX) / 2f + dx, (pb.minY + pb.maxY) / 2f + dy)
+        SceneObject(ids[i], "$base (${i + 1})$ext", m, transform, (pb.minX + pb.maxX) / 2f + dx, (pb.minY + pb.maxY) / 2f + dy, settings)
     }
 }
