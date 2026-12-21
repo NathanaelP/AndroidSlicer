@@ -153,6 +153,7 @@ fun SliceScreen(vm: SliceViewModel = viewModel(), pvm: PrinterViewModel = viewMo
                         SliceCard(state, vm, onSave = { saveGcode.launch(vm.suggestedGcodeName()) })
                     }
                     PrinterCard(state, vm, printer, pvm)
+                    CalibrationCard(state, vm, printer)
                     if (state.scene.objects.isNotEmpty()) PreviewCard(state, vm)
                 }
             }
