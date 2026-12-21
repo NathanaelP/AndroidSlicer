@@ -99,8 +99,9 @@ fun AllSettingsCard(state: UiState, vm: SliceViewModel) = Section("All settings"
         val sorted = matches.sortedBy { if (it.label.lowercase(Locale.ROOT).contains(q)) 0 else 1 }
         if (sorted.isEmpty()) Text(if (changedOnly && q.isEmpty()) "No settings changed." else "No settings match \"$query\".")
         val shown = sorted.take(MAX_RESULTS)
+        val target = globalTarget(state, vm)
         for (d in shown) {
-            SettingItem(d, state, vm, r, running, indent = false, category = catalog.categories.firstOrNull { it.key == d.category }?.label)
+            SettingItem(d, target, running, indent = false, category = catalog.categories.firstOrNull { it.key == d.category }?.label)
         }
         if (sorted.size > shown.size) Text("…and ${sorted.size - shown.size} more. Type more of the name to narrow it down.", style = MaterialTheme.typography.bodySmall)
         return@Section
@@ -122,25 +123,41 @@ fun AllSettingsCard(state: UiState, vm: SliceViewModel) = Section("All settings"
             Text(if (isOpen) "▲" else "▼", style = MaterialTheme.typography.bodySmall)
         }
         if (isOpen) {
-            for (d in items) if (visible(d)) SettingItem(d, state, vm, r, running, indent = true, category = null)
+            val target = globalTarget(state, vm)
+            for (d in items) if (visible(d)) SettingItem(d, target, running, indent = true, category = null)
         }
     }
 }
 
 private const val MAX_RESULTS = 60
 
+/**
+ * Where an edited setting goes: the print settings, or one object's own settings (M10).
+ * [changes] are the changes made at this level, [base] gives a setting's value without them.
+ */
+class SettingTarget(
+    val r: SettingsResolver,
+    val changes: Map<String, Any?>,
+    val set: (String, Any?) -> Unit,
+    val base: (String) -> Any?,
+)
+
+fun globalTarget(state: UiState, vm: SliceViewModel): SettingTarget {
+    val r = vm.resolver(state)
+    return SettingTarget(r, state.changes, vm::setSetting) { r.withoutUser(it) }
+}
+
 /** One setting: label (tap for Cura's description), its editor, changed marker, reset and range note. */
 @Composable
-private fun SettingItem(
+fun SettingItem(
     d: SettingDef,
-    state: UiState,
-    vm: SliceViewModel,
-    r: SettingsResolver,
+    t: SettingTarget,
     running: Boolean,
     indent: Boolean,
     category: String?,
 ) {
-    val changed = d.key in state.changes
+    val r = t.r
+    val changed = d.key in t.changes
     var showInfo by remember(d.key) { mutableStateOf(false) }
     val check = r.check(d.key)
     Column(
@@ -157,13 +174,13 @@ private fun SettingItem(
                 Text(d.label, style = MaterialTheme.typography.bodyMedium, fontWeight = if (changed) FontWeight.Bold else null)
                 if (!r.enabled(d.key)) Text("Not used with the current settings", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
-            Editor(d, r, vm, running)
+            Editor(d, t, running)
         }
         if (showInfo && d.description.isNotEmpty()) {
             Text(d.description, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
         if (changed) {
-            TextButton(onClick = { vm.setSetting(d.key, null) }, enabled = !running) { Text("Reset to ${display(d, r.withoutUser(d.key), r)}") }
+            TextButton(onClick = { t.set(d.key, null) }, enabled = !running) { Text("Reset to ${display(d, t.base(d.key), r)}") }
         }
         if (check != null) {
             Text(
@@ -176,10 +193,11 @@ private fun SettingItem(
 }
 
 @Composable
-private fun Editor(d: SettingDef, r: SettingsResolver, vm: SliceViewModel, running: Boolean) {
+private fun Editor(d: SettingDef, t: SettingTarget, running: Boolean) {
+    val r = t.r
     val value = r.get(d.key)
     when (d.type) {
-        "bool" -> Switch(checked = Py.truthy(value), onCheckedChange = { vm.setSetting(d.key, it) }, enabled = !running)
+        "bool" -> Switch(checked = Py.truthy(value), onCheckedChange = { t.set(d.key, it) }, enabled = !running)
         "enum" -> {
             var expanded by remember { mutableStateOf(false) }
             Box {
@@ -188,7 +206,7 @@ private fun Editor(d: SettingDef, r: SettingsResolver, vm: SliceViewModel, runni
                     for ((v, label) in d.options) {
                         DropdownMenuItem(
                             text = { Text(label, fontWeight = if (v == Py.str(value)) FontWeight.Bold else null) },
-                            onClick = { expanded = false; vm.setSetting(d.key, v) },
+                            onClick = { expanded = false; t.set(d.key, v) },
                         )
                     }
                 }
@@ -199,8 +217,8 @@ private fun Editor(d: SettingDef, r: SettingsResolver, vm: SliceViewModel, runni
             var text by remember(d.key, current) { mutableStateOf(current) }
             val commit = {
                 if (text != current) {
-                    val v = vm.settings.catalog.parseUserValue(d.key, text)
-                    if (v != null) vm.setSetting(d.key, v) else text = current
+                    val v = r.catalog.parseUserValue(d.key, text)
+                    if (v != null) t.set(d.key, v) else text = current
                 }
             }
             OutlinedTextField(

@@ -35,6 +35,14 @@ Since M2 the profiles come from Cura's own Elegoo Neptune 4 Pro definitions, wit
   - Any change clears the slice and preview, like a model change.
 - **Exit test on a desktop, part 1** (`tools/m8_settings_exit.sh`): the app's resolver applies layer height 0.25 mm, nozzle 215 °C, bed 65 °C, supports on, adhesion none and 4 walls. The script slices a T-shaped model with the desktop engine and finds each change in the G-code; the G-code also passes all 21 profile checks.
 
+## Per-object settings (M10, part 1)
+
+- **Settings for this object**, at the bottom of the Selected card: any of the 287 settings Cura allows per object (walls, top/bottom, infill, speed, support and more), for the selected object only, on top of the print settings.
+  - Quick picks for the usual ones (infill density, walls, top and bottom layers, infill pattern, support) and a search over the rest. Each uses the same editor as All settings, with the changed marker, **Reset to …** (the print settings' value) and range notes; **Use the print settings for everything** clears them all.
+  - The objects list shows how many settings an object has of its own. Duplicate and Split keep them, and they're part of the scene, so Undo and Redo cover them.
+- **How they reach the engine** (`SettingsResolver.meshOverrides`): as Cura does it, the object is resolved in its own stack (print settings, then the object's changes) and every per-object setting whose value differs from the print settings is sent after that object's `-l`. So settings that follow a changed one follow per object too: 40% infill on one object also switches it to lines infill at 1.175 mm spacing on this printer, while the others keep grid.
+- **Exit test** (`PerObjectTest`, with the desktop engine): two pillars sliced through the app's own command line, the left with 4 walls and 40% infill. On a mid layer the left one has 3 inner wall loops and 3.5 times the infill of the right one, which keeps the print settings' 2 walls.
+
 ## Your own profiles and G-code (M9, part 2)
 
 - **Profiles card** (above Print settings): **Elegoo presets** plus each profile you made, as chips.

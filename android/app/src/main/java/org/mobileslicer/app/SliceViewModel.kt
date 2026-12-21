@@ -290,7 +290,38 @@ class SliceViewModel(app: Application) : AndroidViewModel(app) {
     /** Changed settings whose values are out of range: (key, check). Errors block slicing. */
     fun settingProblems(s: UiState = _state.value): List<Pair<String, SettingsResolver.Check>> {
         val r = resolver(s)
-        return s.changes.keys.mapNotNull { k -> r.check(k)?.let { k to it } }
+        return s.changes.keys.mapNotNull { k -> r.check(k)?.let { k to it } } +
+            s.scene.objects.flatMap { o -> o.settings.keys.mapNotNull { k -> objectResolver(o, s).check(k)?.let { "${o.name}: $k" to it } } }
+    }
+
+    // ---------------------------------------------------------------- per-object settings (M10)
+
+    private val objectResolvers = object : LinkedHashMap<Any, SettingsResolver>(16, 0.75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<Any, SettingsResolver>?) = size > 16
+    }
+
+    /** Settings as [o] gets them: the print settings with the object's own changes on top. */
+    fun objectResolver(o: SceneObject, s: UiState = _state.value): SettingsResolver = synchronized(objectResolvers) {
+        objectResolvers.getOrPut(Triple(s.profileId, s.changes, o.settings)) {
+            SettingsResolver(settings.catalog, settings.catalog.preset(s.profileId), s.changes + o.settings)
+        }
+    }
+
+    /** Sets one of object [id]'s own settings, or removes it when [value] is null or matches the print settings. */
+    fun setObjectSetting(id: Long, key: String, value: Any?) {
+        val s = _state.value
+        val o = s.scene.objects.firstOrNull { it.id == id } ?: return
+        val base = try { SettingsResolver(settings.catalog, settings.catalog.preset(s.profileId), s.changes + (o.settings - key)).get(key) } catch (e: FormulaError) { null }
+        val next = if (value == null || org.mobileslicer.engine.settings.Py.eq(value, base)) o.settings - key else o.settings + (key to value)
+        if (next == o.settings) return
+        try {
+            SettingsResolver.meshOverrides(resolver(s), next)
+        } catch (e: FormulaError) {
+            _state.update { it.copy(message = "Couldn't use that value: ${e.message}") }
+            return
+        }
+        history.breakMerge()
+        edit { sc -> sc.update(id) { it.copy(settings = next) } }
     }
 
     fun volume(s: UiState = _state.value): BuildVolume = profile(s).let {
@@ -636,7 +667,13 @@ class SliceViewModel(app: Application) : AndroidViewModel(app) {
         val s = _state.value
         if (s.scene.objects.isEmpty() || s.slice is SliceState.Running || outOfBounds(s).isNotEmpty()) return
         if (settingProblems(s).any { it.second.error }) return
-        val objects = s.scene.objects.map { it.toPlaced() }
+        val objects = try {
+            val global = resolver(s)
+            s.scene.objects.map { it.toPlaced(SettingsResolver.meshOverrides(global, it.settings)) }
+        } catch (e: FormulaError) {
+            _state.update { it.copy(message = "An object's own settings don't work: ${e.message}") }
+            return
+        }
         val stages = runner.stages
         _state.update { it.copy(slice = SliceState.Running(0, stages.size, stages.first()), message = null, layFlatMode = false) }
         sliceJob = viewModelScope.launch {

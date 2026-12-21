@@ -329,8 +329,26 @@ class SettingsResolver(
         return evaluate(parsedExpressions.getOrPut(expr) { FormulaParser.parse(expr) })
     }
 
-    private companion object {
-        val TOKEN = Regex("\\{(if|else|elif|endif)?\\s*([^{}]*?)\\s*(?:,\\s*([^{}]*))?\\s*\\}(\\n?)")
-        val POST_SLICE = setOf("filament_cost", "print_time", "filament_amount", "filament_weight", "jobname")
+    companion object {
+        /**
+         * Engine settings for one object with its own changes [objectChanges] (M10), as Cura sends
+         * them: the object is resolved in its own stack (global changes, then the object's), and
+         * every per-object setting whose value differs from [global]'s is sent. So settings that
+         * follow a changed one (infill line distance after infill density) follow per object too.
+         */
+        fun meshOverrides(global: SettingsResolver, objectChanges: Map<String, Any?>): Map<String, String> {
+            if (objectChanges.isEmpty()) return emptyMap()
+            val local = SettingsResolver(global.catalog, global.preset, global.user + objectChanges)
+            val out = LinkedHashMap<String, String>()
+            for (d in global.catalog.settings.values) {
+                if (!d.perMesh) continue
+                val v = Py.str(local.get(d.key))
+                if (v != Py.str(global.get(d.key))) out[d.key] = v
+            }
+            return out
+        }
+
+        private val TOKEN = Regex("\\{(if|else|elif|endif)?\\s*([^{}]*?)\\s*(?:,\\s*([^{}]*))?\\s*\\}(\\n?)")
+        private val POST_SLICE = setOf("filament_cost", "print_time", "filament_amount", "filament_weight", "jobname")
     }
 }

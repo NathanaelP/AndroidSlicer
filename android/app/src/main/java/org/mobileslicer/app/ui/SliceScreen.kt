@@ -210,6 +210,7 @@ private fun ObjectsCard(state: UiState, vm: SliceViewModel, onOpen: () -> Unit) 
                 val b = o.bounds
                 Text(
                     "${mm(b.sizeX)} × ${mm(b.sizeY)} × ${mm(b.sizeZ)} mm · %,d triangles".format(o.mesh.triangles) +
+                        (if (o.settings.isNotEmpty()) " · ${o.settings.size} own setting${if (o.settings.size == 1) "" else "s"}" else "") +
                         if (o.id in outOfBounds) " · outside the bed" else "",
                     style = MaterialTheme.typography.bodySmall,
                     color = if (o.id in outOfBounds) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
@@ -332,6 +333,7 @@ private fun SelectedCard(state: UiState, vm: SliceViewModel) = Section("Selected
             style = MaterialTheme.typography.bodySmall,
         )
     }
+    ObjectSettings(o, state, vm)
 }
 
 @OptIn(ExperimentalLayoutApi::class)
