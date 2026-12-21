@@ -51,7 +51,7 @@ fun SettingsCard(state: UiState, vm: SliceViewModel) = Section("Print settings")
     val p = vm.profile(state)
     val r = vm.resolver(state)
     val running = state.slice is SliceState.Running
-    Text("${p.machine} · ${p.material}", style = MaterialTheme.typography.bodySmall)
+    Text("${p.machine} · ${p.material} · applies to all objects (change one object's settings in its Selected card)", style = MaterialTheme.typography.bodySmall)
 
     Text("Material", style = MaterialTheme.typography.labelLarge)
     val material = vm.materialId(state)

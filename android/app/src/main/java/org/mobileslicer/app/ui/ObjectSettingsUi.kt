@@ -48,9 +48,9 @@ fun ObjectSettings(o: SceneObject, state: UiState, vm: SliceViewModel) {
     var query by rememberSaveable(o.id) { mutableStateOf("") }
 
     HorizontalDivider()
-    Text("Settings for this object", style = MaterialTheme.typography.titleSmall)
+    Text("Only for \"${o.name}\"", style = MaterialTheme.typography.titleSmall)
     Text(
-        if (o.settings.isEmpty()) "This object prints with the print settings. Change any setting here for it alone, such as more walls or denser infill."
+        if (o.settings.isEmpty()) "This object prints with the print settings. Settings changed here apply to this object alone, such as more walls or denser infill."
         else "${o.settings.size} setting${if (o.settings.size == 1) "" else "s"} differ from the print settings for this object.",
         style = MaterialTheme.typography.bodySmall,
     )

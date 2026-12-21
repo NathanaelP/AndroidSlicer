@@ -67,10 +67,70 @@ class PerObjectTest {
             if (ne != null) e = ne
             x = nx; y = ny
         }
-        println("inner-wall moves ${loops.toList()}, infill mm ${fill.toList()}")
+        println("inner-wall moves ${loops.toList()}")
         assertTrue("left has 3 inner loops (4 walls): ${loops.toList()}", loops[0] >= 3)
         assertTrue("right keeps the print settings' 2 walls: ${loops.toList()}", loops[1] <= 1)
-        assertTrue("left infill denser: ${fill.toList()}", fill[0] > 1.8 * fill[1])
+        // 40% switches the left one to lines (one direction per layer); the right keeps grid (two).
+        val dirs = infillDirections(out, 50, listOf(97.5f, 137.5f))
+        assertTrue("infill directions $dirs", dirs[0].size == 1 && dirs[1].size >= 2)
+    }
+
+    /** Device report: three copies of one model, the middle one changed. Each copy gets its own -l. */
+    @Test fun duplicatesWithOneChanged() {
+        val work = File(System.getenv("WORK") ?: "${System.getProperty("user.home")}/mobileslicer-build")
+        val engine = File(work, "host/bin/CuraEngine")
+        val defs = File(work, "src/cura/resources/definitions")
+        assumeTrue(engine.canExecute() && defs.isDirectory)
+        val dir = File("build/m10-dup").apply { mkdirs() }
+        val box = File(dir, "pillar.stl").also { writeBox(it, 12f, 12f, 15f) }
+        val own = SettingsResolver.meshOverrides(global, mapOf("wall_line_count" to 4L, "infill_sparse_density" to 40.0))
+        val xs = listOf(87.5f, 117.5f, 147.5f)
+        val objects = xs.mapIndexed { i, x -> PlacedObject(box, Transform(), x, 115f, if (i == 1) own else emptyMap()) }
+        val out = File(dir, "three.gcode")
+        val cmd = EngineRunner.buildCommand(engine, defs, global.profile(), objects, out)
+        File(dir, "cmd.txt").writeText(cmd.joinToString("\n").let { t -> t.lines().filter { !it.startsWith("machine_") && it.length < 200 }.joinToString("\n") })
+        assertEquals(0, ProcessBuilder(cmd).redirectErrorStream(true).redirectOutput(File(dir, "engine.log")).start().waitFor())
+        val loops = IntArray(3); val fill = DoubleArray(3)
+        var layer = -1; var type = ""; var x = 0.0; var y = 0.0; var e = 0.0
+        for (line in out.readLines()) {
+            if (line.startsWith(";LAYER:")) { layer = line.substring(7).toInt(); continue }
+            if (line.startsWith(";TYPE:")) { type = line.substring(6); continue }
+            if (layer != 50 || !(line.startsWith("G0") || line.startsWith("G1"))) continue
+            val w = line.split(' ').associate { it.first() to it.drop(1) }
+            val nx = w['X']?.toDouble() ?: x; val ny = w['Y']?.toDouble() ?: y
+            val side = xs.indices.minBy { Math.abs((x + nx) / 2 - xs[it]) }
+            if (line.startsWith("G0 ") && type == "WALL-INNER" && w.containsKey('X')) loops[side]++
+            val ne = w['E']?.toDouble()
+            if (ne != null && ne > e && type == "FILL") fill[side] += Math.hypot(nx - x, ny - y)
+            if (ne != null) e = ne
+            x = nx; y = ny
+        }
+        println("three copies: inner-wall moves ${loops.toList()}")
+        assertTrue(loops.toList().toString(), loops[1] >= 3 && loops[0] <= 1 && loops[2] <= 1)
+        val dirs = infillDirections(out, 50, xs)
+        assertTrue("infill directions $dirs", dirs[1].size == 1 && dirs[0].size >= 2 && dirs[2].size >= 2)
+    }
+
+    /** Distinct directions (degrees, mod 180, rounded to 5) of infill moves longer than 3 mm on [layer], per object nearest [xs]. */
+    private fun infillDirections(gcode: File, layer: Int, xs: List<Float>): List<Set<Int>> {
+        val out = List(xs.size) { mutableSetOf<Int>() }
+        var l = -1; var type = ""; var x = 0.0; var y = 0.0; var e = 0.0
+        for (line in gcode.readLines()) {
+            if (line.startsWith(";LAYER:")) { l = line.substring(7).toInt(); continue }
+            if (line.startsWith(";TYPE:")) { type = line.substring(6); continue }
+            if (!(line.startsWith("G0") || line.startsWith("G1"))) continue
+            val w = line.split(' ').associate { it.first() to it.drop(1) }
+            val nx = w['X']?.toDouble() ?: x; val ny = w['Y']?.toDouble() ?: y
+            val ne = w['E']?.toDouble()
+            if (l == layer && type == "FILL" && ne != null && ne > e && Math.hypot(nx - x, ny - y) > 3) {
+                val k = xs.indices.minBy { Math.abs((x + nx) / 2 - xs[it]) }
+                val deg = Math.round(Math.toDegrees(Math.atan2(ny - y, nx - x)) / 5).toInt() * 5
+                out[k] += ((deg % 180) + 180) % 180
+            }
+            if (ne != null) e = ne
+            x = nx; y = ny
+        }
+        return out
     }
 
     private fun writeBox(f: File, sx: Float, sy: Float, sz: Float) {
