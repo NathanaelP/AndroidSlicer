@@ -155,6 +155,12 @@ class Moonraker(
         )
     }
 
+    /** The G-code commands Klipper offers on this printer (name to help text), for checking before a print that needs one. */
+    fun gcodeHelp(): Map<String, String> {
+        val r = get("/printer/gcode/help").result()
+        return r.keys().asSequence().associate { it.uppercase(Locale.ROOT) to r.optString(it, "") }
+    }
+
     /** The slicer's time estimate Moonraker read from the file's header, in seconds. */
     fun estimatedTime(filename: String): Float? = try {
         get("/server/files/metadata?filename=${enc(filename)}").result().optDouble("estimated_time", Double.NaN)

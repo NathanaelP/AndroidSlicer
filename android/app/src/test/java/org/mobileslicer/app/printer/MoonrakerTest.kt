@@ -60,6 +60,8 @@ class FakeMoonraker : AutoCloseable {
                         "total_duration": 300.0, "message": ""},
                     "virtual_sdcard": {"progress": 0.25}}}}""")
             }
+            path == "/printer/gcode/help" -> reply(ex, 200, """{"result": {"SET_PRESSURE_ADVANCE": "Set pressure advance parameters",
+                "TUNING_TOWER": "Tool to adjust a parameter at each Z height", "G1": ""}}""")
             path == "/server/files/metadata" -> {
                 val name = URLDecoder.decode(query.substringAfter("filename="), "UTF-8")
                 if (name == printFile) reply(ex, 200, """{"result": {"filename": "$name", "estimated_time": 448}}""")
@@ -266,6 +268,12 @@ class MoonrakerTest {
             web.stop(0)
         }
         fake = FakeMoonraker()  // for tearDown
+    }
+
+    @Test fun listsGcodeCommands() {
+        val help = client.gcodeHelp()
+        assertTrue("SET_PRESSURE_ADVANCE" in help)
+        assertFalse("SET_RETRACTION" in help)
     }
 
     @Test fun fileNames() {

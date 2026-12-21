@@ -45,6 +45,8 @@ data class PrinterUiState(
     /** A pause/resume/cancel request is on its way. */
     val sending: Boolean = false,
     val message: String? = null,
+    /** G-code commands the printer offers (from Klipper's help), once connected; null if unknown. */
+    val commands: Set<String>? = null,
 )
 
 class PrinterViewModel(app: Application) : AndroidViewModel(app) {
@@ -110,6 +112,8 @@ class PrinterViewModel(app: Application) : AndroidViewModel(app) {
                         val info = try { c.printerInfo() } catch (e: MoonrakerException) { null }
                         Link.Online(url, info?.hostname.orEmpty(), info?.klipperVersion.orEmpty(), server.moonrakerVersion)
                     }
+                    val commands = withContext(Dispatchers.IO) { try { client(url).gcodeHelp().keys } catch (e: MoonrakerException) { null } }
+                    _state.update { it.copy(commands = commands) }
                     prefs.edit()
                         .putString(KEY_ADDRESS, _state.value.addressText.trim())
                         .putString(KEY_BASE_URL, url)

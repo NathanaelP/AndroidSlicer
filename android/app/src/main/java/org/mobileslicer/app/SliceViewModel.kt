@@ -23,6 +23,9 @@ import org.mobileslicer.app.scene.MeshPainter
 import org.mobileslicer.app.scene.toMeshRay
 import org.mobileslicer.engine.PaintMaps
 import org.mobileslicer.engine.PaintExport
+import org.mobileslicer.engine.Calibration
+import org.mobileslicer.engine.CalibrationKind
+import org.mobileslicer.engine.Calibrations
 import org.mobileslicer.app.scene.arrange
 import org.mobileslicer.app.scene.pickFaceNormal
 import org.mobileslicer.app.scene.placeNew
@@ -94,6 +97,8 @@ data class UiState(
     val brush: Brush = Brush.BLOCK_SUPPORT,
     /** Brush radius on the bed, mm. */
     val brushMm: Float = 2f,
+    /** A calibration print on the bed (M11): its settings and post-processing apply when slicing. */
+    val calibration: Calibration? = null,
 )
 
 /** What a paint stroke does (M10). */
@@ -311,6 +316,64 @@ class SliceViewModel(app: Application) : AndroidViewModel(app) {
         return s.changes.keys.mapNotNull { k -> r.check(k)?.let { k to it } } +
             s.scene.objects.flatMap { o -> o.settings.keys.mapNotNull { k -> objectResolver(o, s).check(k)?.let { "${o.name}: $k" to it } } }
     }
+
+    // ---------------------------------------------------------------- calibration (M11)
+
+    /** The current value of the setting a calibration tests, to centre its suggested range on. */
+    fun calibrationCurrent(kind: CalibrationKind, s: UiState = _state.value): Double = when (kind) {
+        CalibrationKind.TEMPERATURE -> profile(s).float("material_print_temperature")?.toDouble() ?: 200.0
+        CalibrationKind.RETRACTION -> profile(s).float("retraction_amount")?.toDouble() ?: 0.5
+        CalibrationKind.FLOW -> profile(s).float("material_flow")?.toDouble() ?: 100.0
+        CalibrationKind.PRESSURE_ADVANCE -> 0.0
+    }
+
+    /** Replaces the bed with calibration print [c] (undoable). */
+    fun startCalibration(c: Calibration) {
+        if (_state.value.importing != null) return
+        viewModelScope.launch {
+            _state.update { it.copy(busy = "Making the ${c.kind.title.lowercase()}…", paintMode = false) }
+            try {
+                val v = volume()
+                val objs = withContext(Dispatchers.IO) {
+                    val models = Calibrations.models(c, File(workDir, "calibration-${nextId}"))
+                    models.mapIndexed { i, f ->
+                        val id = nextId++
+                        val name = if (c.isTower) c.kind.title else "Flow ${c.label(c.values[i])}%"
+                        val info = f.inputStream().use { MeshImporter.import(it, "$name.stl", File(workDir, "mesh-$id.stl")) }
+                        // Flow pieces in a row, left to right as the values rise; towers in the middle.
+                        val x = v.width / 2f + (i - (models.size - 1) / 2f) * 28f
+                        SceneObject(id, name, info, Transform(), x, v.depth / 2f, Calibrations.objectChanges(c, i))
+                    }
+                }
+                history.breakMerge()
+                edit { Scene(objs, null) }
+                _state.update { it.copy(calibration = c, busy = null) }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                _state.update { it.copy(busy = null, message = "Couldn't make the calibration print: ${e.message}") }
+            }
+        }
+    }
+
+    /** Uses the value of segment or piece [index] in the profile (or profile in use), and ends the calibration. */
+    fun applyCalibration(index: Int) {
+        val s = _state.value
+        val c = s.calibration ?: return
+        val value = c.values.getOrNull(index) ?: return
+        val start = org.mobileslicer.engine.settings.Py.str(resolver(s).get("machine_start_gcode"))
+        val changes = Calibrations.resultChanges(c, value, start)
+        for ((k, v) in changes) setSetting(k, v)
+        val what = when (c.kind) {
+            CalibrationKind.TEMPERATURE -> "Print temperature set to ${c.label(value)} °C"
+            CalibrationKind.RETRACTION -> "Retraction distance set to ${c.label(value)} mm"
+            CalibrationKind.FLOW -> "Flow set to ${c.label(value)}%"
+            CalibrationKind.PRESSURE_ADVANCE -> "Pressure advance ${c.label(value)} added to the start G-code"
+        }
+        _state.update { it.copy(calibration = null, message = what + (s.userProfiles.firstOrNull { p -> p.id == s.activeProfile }?.let { p -> " in \"${p.name}\"." } ?: ".")) }
+    }
+
+    fun endCalibration() = _state.update { it.copy(calibration = null, slice = SliceState.Idle, preview = null, showPreview = false) }
 
     // ---------------------------------------------------------------- painting (M10)
 
@@ -772,8 +835,13 @@ class SliceViewModel(app: Application) : AndroidViewModel(app) {
         val s = _state.value
         if (s.scene.objects.isEmpty() || s.slice is SliceState.Running || outOfBounds(s).isNotEmpty()) return
         if (settingProblems(s).any { it.second.error }) return
+        // A calibration job adds its own settings on top (M11).
+        val cal = s.calibration
+        val jobProfile: Profile
         val placed = try {
-            val global = resolver(s)
+            val global = if (cal == null) resolver(s)
+            else SettingsResolver(settings.catalog, settings.catalog.preset(s.profileId), s.changes + Calibrations.jobChanges(cal))
+            jobProfile = if (cal == null) profile(s) else global.profile()
             s.scene.objects.map { it to it.toPlaced(SettingsResolver.meshOverrides(global, it.settings)) }
         } catch (e: FormulaError) {
             _state.update { it.copy(message = "An object's own settings don't work: ${e.message}") }
@@ -797,8 +865,12 @@ class SliceViewModel(app: Application) : AndroidViewModel(app) {
                     }
                 }
                 val out = File(workDir, "output.gcode")
-                val result = runner.slice(objects, profile(s), out) { done ->
+                val result = runner.slice(objects, jobProfile, out) { done ->
                     _state.update { it.copy(slice = SliceState.Running(done, stages.size, stages.getOrNull(done))) }
+                }
+                if (cal != null) withContext(Dispatchers.IO) {
+                    Calibrations.postProcess(result.gcode, cal,
+                        jobProfile.float("layer_height_0")?.toDouble() ?: 0.2, jobProfile.float("layer_height")?.toDouble() ?: 0.2)
                 }
                 _state.update { it.copy(slice = SliceState.Done(result)) }
                 loadPreview(result.gcode)

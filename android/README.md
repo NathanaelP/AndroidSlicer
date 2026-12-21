@@ -35,6 +35,17 @@ Since M2 the profiles come from Cura's own Elegoo Neptune 4 Pro definitions, wit
   - Any change clears the slice and preview, like a model change.
 - **Exit test on a desktop, part 1** (`tools/m8_settings_exit.sh`): the app's resolver applies layer height 0.25 mm, nozzle 215 °C, bed 65 °C, supports on, adhesion none and 4 walls. The script slices a T-shaped model with the desktop engine and finds each change in the G-code; the G-code also passes all 21 profile checks.
 
+## Calibration prints (M11)
+
+- **Calibrate card** (below Printer): four tests, each set up with a bottom (or first) value and a step, put on the bed in place of the current models (Undo brings them back), sliced and printed like any job. Afterwards, **Use this** next to the best segment puts its value in the print settings, or the profile in use.
+  - **Temperature tower**: per 8 mm segment a plate, two pillars and a 14 mm bridge; six temperatures, hottest at the bottom (10 above to 15 below the current one by default). The app sets `M104` at each segment's first layer (layer 1 for the bottom one, so the first layer keeps its usual temperature) and rewrites the engine's own mid-print temperature commands. Result: `material_print_temperature`.
+  - **Retraction test**: two 6 mm pillars 24 mm apart, a narrow ring marking each segment; 0.2 to 1.2 mm. The job uses relative extrusion, so each segment's retracts and the matching primes are rewritten to its distance; the end G-code's own retracts are left alone. Result: `retraction_amount`.
+  - **Flow test**: five 18 × 18 × 3 mm squares, 90 to 110%, each with its own `material_flow` (a per-object setting, visible in each square's card). Result: `material_flow`, which Cura's wall, skin and infill flows follow.
+  - **Pressure advance tower**: a 40 mm square tower, one wall, no infill or top, outer wall at 100 mm/s, `SET_PRESSURE_ADVANCE ADVANCE=` 0 to 0.1 every 5 mm. Pressure advance isn't a Cura setting, so the result goes into the start G-code as `SET_PRESSURE_ADVANCE ADVANCE=…`, replacing an earlier one.
+- **Klipper command check**: when the app connects to the printer it reads Moonraker's `/printer/gcode/help`, and the pressure-advance test says whether the printer lists `SET_PRESSURE_ADVANCE`. The other three use only plain G-code (temperature and extrusion moves).
+- Each test's settings for that print only (skirt instead of brim, and the ones above) are added at slice time and shown on the card; they don't change your print settings.
+- **Exit test on a desktop** (`CalibrationTest`, desktop engine through the app's command line): each segment of the temperature tower runs at exactly its temperature; every retract in each retraction segment uses its distance and the end G-code is untouched; filament per flow square rises with its flow (the 110% square uses 1.19 times the 90% one's, skirt shared); the pressure advance tower has one wall and the six `SET_PRESSURE_ADVANCE` values in order; and every pick maps back to a profile that resolves, with followers (cooling minimum temperature, wall flows) following.
+
 ## Painting support and seams (M10, part 2)
 
 - **Paint** in the Selected card turns on paint mode for that object. Brushes: **Block support** (red), **Force support** (blue), **Avoid seam** (yellow), **Prefer seam** (green) and **Erase**, with a brush size from 0.2 to 30 mm (on the bed). **Done painting** leaves paint mode; **Clear paint** removes it all.
