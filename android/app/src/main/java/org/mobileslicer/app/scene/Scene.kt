@@ -24,6 +24,8 @@ data class SceneObject(
     val y: Float,
     /** This object's own setting changes (M10), on top of the print settings; typed as each setting's type. */
     val settings: Map<String, Any?> = emptyMap(),
+    /** What's painted on it (M10): support blockers and enforcers, seam areas; one value per mesh triangle. */
+    val paint: org.mobileslicer.engine.PaintMaps? = null,
 ) {
     /** Bounds after the transform, before moving it onto the bed. */
     val localBounds: Bounds by lazy { transformedBounds(mesh, transform) }

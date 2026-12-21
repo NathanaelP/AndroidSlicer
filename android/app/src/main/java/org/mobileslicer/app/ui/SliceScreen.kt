@@ -134,6 +134,9 @@ fun SliceScreen(vm: SliceViewModel = viewModel(), pvm: PrinterViewModel = viewMo
                     modifier = mod,
                     preview = previewDraw(state),
                     overlay = { LayerSlider(state, vm) },
+                    paintMode = state.paintMode,
+                    paintHint = "Painting: ${state.brush.label}",
+                    onPaint = vm::paintStroke,
                 )
             }
             val panel: @Composable (Modifier) -> Unit = { mod ->
@@ -333,6 +336,7 @@ private fun SelectedCard(state: UiState, vm: SliceViewModel) = Section("Selected
             style = MaterialTheme.typography.bodySmall,
         )
     }
+    PaintTools(o, state, vm)
     ObjectSettings(o, state, vm)
 }
 

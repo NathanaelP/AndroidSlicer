@@ -82,7 +82,7 @@ Fifteen milestones (M0 to M14) in six phases, and each ends with a test you can 
 | # | Deliverable | Exit test | Size |
 | --- | --- | --- | --- |
 | M11 | In-app calibration prints: temperature tower, retraction, flow, and pressure advance | Each one prints, and its result maps back to a profile value (first confirm the Klipper commands exist on Elegoo's firmware) | M |
-| M12 | Engine-level extras only where app-side work cannot do it, such as honouring painted seam areas if the engine can't place seams from them, kept as a small patch set on top of CuraEngine | Each patch has a test model and a documented diff against upstream | L |
+| M12 | Engine-level extras only where app-side work cannot do it, (painted seam areas turned out not to need one: CuraEngine 5.13 reads them from a texture), kept as a small patch set on top of CuraEngine | Each patch has a test model and a documented diff against upstream | L |
 
 ### Phase F: Polish and release
 

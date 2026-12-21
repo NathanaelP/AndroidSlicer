@@ -35,6 +35,16 @@ Since M2 the profiles come from Cura's own Elegoo Neptune 4 Pro definitions, wit
   - Any change clears the slice and preview, like a model change.
 - **Exit test on a desktop, part 1** (`tools/m8_settings_exit.sh`): the app's resolver applies layer height 0.25 mm, nozzle 215 °C, bed 65 °C, supports on, adhesion none and 4 walls. The script slices a T-shaped model with the desktop engine and finds each change in the G-code; the G-code also passes all 21 profile checks.
 
+## Painting support and seams (M10, part 2)
+
+- **Paint** in the Selected card turns on paint mode for that object. Brushes: **Block support** (red), **Force support** (blue), **Avoid seam** (yellow), **Prefer seam** (green) and **Erase**, with a brush size from 0.2 to 30 mm (on the bed). **Done painting** leaves paint mode; **Clear paint** removes it all.
+  - With an S Pen the pen paints and fingers move the view as usual. With fingers only, one finger paints, two fingers orbit and pinch-zoom, three fingers pan. Taps don't select and models can't be dragged while painting.
+  - Each stroke is one Undo step. Paint stays with the object, and Duplicate copies it; Simplify, Fill holes and Split clear it, since they change the triangles.
+- **How it works:** paint is one value per mesh triangle per layer (support, seam). The brush (`MeshPainter`) bins the mesh's triangles in a uniform grid when paint mode starts (about 76 MB for a 1.7-million-triangle sculpt, freed when paint mode ends), walks a ray through the grid to find the triangle under the pen, and marks the triangles whose centres are within the brush radius. The view tints painted triangles through a per-vertex paint value (one byte per corner).
+- **To the engine** (`PaintExport`): CuraEngine 5.13 reads painted seam areas from `<mesh>.png` and `<mesh>.uv` next to the STL: a grayscale PNG whose "Description" maps the `seam` feature to bits, and per-corner UVs; each triangle gets its own pixel. Painted support has no engine feature, so painted triangles become thin closed prisms sent as an `anti_overhang_mesh` (blocker) or a `support_mesh` with drop-down (enforcer), as Cura's support blockers are, with `meshfix_union_all` so overlapping prisms merge. Each is placed with the exact offset the engine gives its object (it centres a mesh on its own bounds).
+- **Exit test** (`PaintTest`, desktop engine, through the app's export and command line): on a T whose slab needs support at both ends, a blocker painted under the left end removes all support there and leaves the right end's; with support off, an enforcer adds support only on the left; both still land correctly with the model turned 90° and scaled 150%; on a cylinder, avoid-seam paint on the left half moves the seam off it on all 133 layers.
+- The brush is tested against testing every triangle (300 random rays, and brush lookups), and from below the T's slab marks only the underside squares in reach. The model shader change leaves the 19 existing viewport test scenes pixel-identical.
+
 ## Per-object settings (M10, part 1)
 
 - **Settings for this object**, at the bottom of the Selected card: any of the 287 settings Cura allows per object (walls, top/bottom, infill, speed, support and more), for the selected object only, on top of the print settings.
