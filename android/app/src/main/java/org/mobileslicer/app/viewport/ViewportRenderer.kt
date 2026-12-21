@@ -36,7 +36,12 @@ data class DrawItem(
     val segments: List<Segment>,
     /** Colour for the mesh's outlines, drawn on top of everything; null to leave them out. */
     val outlineColor: FloatArray? = null,
+    /** What's painted on this object (M10), shown as tints; null when nothing is. */
+    val paint: PaintLayer? = null,
 )
+
+/** Painted values per triangle for one object ([key]: its id); arrays are replaced, never changed, when paint changes. */
+class PaintLayer(val key: Long, val support: ByteArray?, val seam: ByteArray?, val version: Int = 0)
 
 /**
  * Sliced toolpaths to draw in place of the models: layers [fromLayer] to
@@ -127,6 +132,7 @@ class ViewportRenderer(private val onStats: (RenderStats) -> Unit) : GLSurfaceVi
         glBufferData(GL_ELEMENT_ARRAY_BUFFER, BEAD_INDICES.size * 2, idx, GL_STATIC_DRAW)
         glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, 0)
         pathFor = null; pathBatches = null; segVbo = 0; travelVbo = 0
+        paintVbos.clear()
         bedVbo = 0; gridVbo = 0; volumeVbo = 0
         uploaded.clear(); geometryFor = null
         glEnable(GL_DEPTH_TEST)
@@ -174,9 +180,21 @@ class ViewportRenderer(private val onStats: (RenderStats) -> Unit) : GLSurfaceVi
             val uModelView = glGetUniformLocation(modelProgram, "uModelView")
             val uColor2 = glGetUniformLocation(modelProgram, "uColor")
             val view = s.camera.view()
+            syncPaint(s.items)
             for (item in s.items) {
                 val gpu = uploaded[item.meshKey] ?: continue
                 if (gpu.vbo == 0 || gpu.triangles <= 0) continue
+                // Paint: one byte per corner (support + 3 * seam), or 0 everywhere.
+                val pv = item.paint?.let { paintVbos[it.key]?.first } ?: 0
+                if (pv != 0) {
+                    glBindBuffer(GL_ARRAY_BUFFER, pv)
+                    glEnableVertexAttribArray(1)
+                    glVertexAttribPointer(1, 1, GL_UNSIGNED_BYTE, false, 1, 0)
+                    glBindBuffer(GL_ARRAY_BUFFER, 0)
+                } else {
+                    glDisableVertexAttribArray(1)
+                    glVertexAttrib1f(1, 0f)
+                }
                 glUniformMatrix4fv(uMvp2, 1, false, Mat4.mul(viewProj, item.matrix), 0)
                 glUniformMatrix4fv(uModelView, 1, false, Mat4.mul(view, item.matrix), 0)
                 for (seg in item.segments) {
@@ -188,6 +206,7 @@ class ViewportRenderer(private val onStats: (RenderStats) -> Unit) : GLSurfaceVi
                     drawArrays(gpu.vbo, GL_TRIANGLES, (first * 3).toInt(), (count * 3).toInt())
                 }
             }
+            glDisableVertexAttribArray(1)
         }
         // Outlines (hole rims) over everything, so holes on the far side show too.
         if (preview == null && s.items.any { it.outlineColor != null }) {
@@ -276,6 +295,33 @@ class ViewportRenderer(private val onStats: (RenderStats) -> Unit) : GLSurfaceVi
             return 0
         }
         return ids[0]
+    }
+
+    /** Paint buffers per object id, with the arrays they were made from. */
+    private val paintVbos = HashMap<Long, Pair<Int, Triple<ByteArray?, ByteArray?, Int>>>()
+
+    /** Uploads changed paint and frees paint of objects no longer drawn or no longer painted. */
+    private fun syncPaint(items: List<DrawItem>) {
+        val wanted = items.mapNotNull { it.paint }.associateBy { it.key }
+        for (key in paintVbos.keys - wanted.keys) {
+            paintVbos.remove(key)?.let { glDeleteBuffers(1, intArrayOf(it.first), 0) }
+        }
+        for ((key, layer) in wanted) {
+            val have = paintVbos[key]
+            if (have != null && have.second.first === layer.support && have.second.second === layer.seam && have.second.third == layer.version) continue
+            val n = maxOf(layer.support?.size ?: 0, layer.seam?.size ?: 0)
+            val bytes = ByteBuffer.allocateDirect(n * 3).order(ByteOrder.nativeOrder())
+            for (t in 0 until n) {
+                val v = ((layer.support?.getOrNull(t) ?: 0) + 3 * (layer.seam?.getOrNull(t) ?: 0)).toByte()
+                bytes.put(v); bytes.put(v); bytes.put(v)
+            }
+            bytes.position(0)
+            val vbo = have?.first ?: IntArray(1).also { glGenBuffers(1, it, 0) }[0]
+            glBindBuffer(GL_ARRAY_BUFFER, vbo)
+            glBufferData(GL_ARRAY_BUFFER, n * 3, bytes, GL_DYNAMIC_DRAW)
+            glBindBuffer(GL_ARRAY_BUFFER, 0)
+            paintVbos[key] = vbo to Triple(layer.support, layer.seam, layer.version)
+        }
     }
 
     private fun drawArrays(vbo: Int, mode: Int, first: Int, count: Int) {
@@ -559,16 +605,20 @@ void main() {
 uniform mat4 uMvp;
 uniform mat4 uModelView;
 layout(location = 0) in vec3 aPos;
+layout(location = 1) in float aPaint;  // support + 3 * seam, per corner (0 when nothing is painted)
 out highp vec3 vViewPos;
+flat out int vPaint;
 void main() {
     vec4 p = vec4(aPos, 1.0);
     vViewPos = (uModelView * p).xyz;
+    vPaint = int(aPaint + 0.5);
     gl_Position = uMvp * p;
 }
 """
         const val MODEL_FS = """#version 300 es
 precision highp float;
 in highp vec3 vViewPos;
+flat in int vPaint;
 uniform vec3 uColor;
 out vec4 fragColor;
 void main() {
@@ -583,7 +633,15 @@ void main() {
     float diffuse = max(dot(n, key), 0.0);
     float head = dot(n, toEye);
     float light = 0.24 + 0.28 * head + 0.56 * diffuse;
-    fragColor = vec4(uColor * light, 1.0);
+    // Paint tints: support blocked red, support forced blue; seam avoided yellow, seam preferred green.
+    vec3 c = uColor;
+    int support = vPaint % 3;
+    int seam = vPaint / 3;
+    if (seam == 1) c = mix(c, vec3(0.25, 0.85, 0.35), 0.8);
+    if (seam == 2) c = mix(c, vec3(1.0, 0.88, 0.15), 0.8);
+    if (support == 1) c = mix(c, vec3(0.95, 0.20, 0.25), 0.8);
+    if (support == 2) c = mix(c, vec3(0.20, 0.45, 1.0), 0.8);
+    fragColor = vec4(c * light, 1.0);
 }
 """
         const val FLAT_VS = """#version 300 es

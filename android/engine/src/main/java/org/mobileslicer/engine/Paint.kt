@@ -20,7 +20,7 @@ import kotlin.math.sqrt
  * What the user painted on one object (M10), one byte per triangle of its mesh, in the mesh's
  * triangle order. Null means nothing painted on that layer.
  */
-class PaintMaps(val support: ByteArray? = null, val seam: ByteArray? = null) {
+class PaintMaps(val support: ByteArray? = null, val seam: ByteArray? = null, /** Bumped while a stroke changes the arrays in place. */ val version: Int = 0) {
     val isEmpty get() = (support == null || support.all { it == 0.toByte() }) && (seam == null || seam.all { it == 0.toByte() })
 
     companion object {

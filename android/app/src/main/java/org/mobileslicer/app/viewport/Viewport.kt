@@ -28,6 +28,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.pointer.PointerType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalViewConfiguration
 import androidx.compose.ui.unit.dp
@@ -73,6 +74,10 @@ fun Viewport(
     preview: PreviewDraw? = null,
     /** Drawn over the bottom of the view, such as the layer slider. */
     overlay: @Composable BoxScope.() -> Unit = {},
+    /** Painting on the selected object (M10): strokes go to [onPaint] (phase 0 start, 1 move, 2 end). */
+    paintMode: Boolean = false,
+    paintHint: String = "",
+    onPaint: (phase: Int, ray: Ray?) -> Unit = { _, _ -> },
 ) {
     var camera by remember { mutableStateOf(OrbitCamera.overview(volume.width, volume.depth, volume.height)) }
     var stats by remember { mutableStateOf<RenderStats?>(null) }
@@ -88,6 +93,10 @@ fun Viewport(
     val currentOnMoveEnd by rememberUpdatedState(onMoveEnd)
     val currentOnFaceTap by rememberUpdatedState(onFaceTap)
     val currentPreview by rememberUpdatedState(preview)
+    val currentPaintMode by rememberUpdatedState(paintMode)
+    val currentOnPaint by rememberUpdatedState(onPaint)
+    // Once a pen has touched the view, the pen paints and fingers move the view.
+    var penSeen by remember { mutableStateOf(false) }
 
     fun frameAll(): OrbitCamera {
         val objs = currentObjects
@@ -154,7 +163,10 @@ fun Viewport(
                         else o.mesh.parts.mapIndexed { i, part ->
                             Segment(part.firstTriangle, part.triangles, if (i in floating) (if (selected) FLOATING_SELECTED else FLOATING) else base)
                         }
-                        DrawItem(o.mesh.stl.path, o.modelMatrix(), segments, if (o.mesh.health.holes.isNotEmpty()) HOLE else null)
+                        DrawItem(
+                            o.mesh.stl.path, o.modelMatrix(), segments, if (o.mesh.health.holes.isNotEmpty()) HOLE else null,
+                            o.paint?.let { PaintLayer(o.id, it.support, it.seam, it.version) },
+                        )
                     },
                     background = BACKGROUND,
                     preview = preview,
@@ -173,8 +185,15 @@ fun Viewport(
                     val h = size.height.toFloat().coerceAtLeast(1f)
                     val start = down.position
                     val downRay = screenRay(camera, w, h, start.x, start.y)
-                    // In the preview, objects can't be picked: every gesture moves the camera.
-                    val hit = if (currentPreview != null) null else pickObject(downRay, currentObjects)
+                    val paintNow = currentPaintMode && currentPreview == null
+                    val isPen = down.type == PointerType.Stylus || down.type == PointerType.Eraser
+                    if (isPen) penSeen = true
+                    // Fingers paint only until a pen is used; then they move the view.
+                    val fingerPainting = paintNow && !penSeen
+                    var painting = paintNow && (isPen || fingerPainting)
+                    if (painting) currentOnPaint(0, downRay)
+                    // In the preview or while painting, objects can't be picked: other gestures move the camera.
+                    val hit = if (currentPreview != null || paintNow) null else pickObject(downRay, currentObjects)
                     // Dragging an object moves it in the horizontal plane through the grabbed point.
                     val grabZ = hit?.let { o -> rayBox(downRay, o.bounds)?.let { downRay.at(it).z } }
                     var lastPlanePoint = grabZ?.let { rayPlaneZ(downRay, it) }
@@ -189,6 +208,19 @@ fun Viewport(
                         val pressed = event.changes.filter { it.pressed }
                         if (pressed.isEmpty()) break
                         maxPointers = maxOf(maxPointers, pressed.size)
+                        if (painting) {
+                            if (pressed.size == 1) {
+                                val c = pressed[0].position
+                                currentOnPaint(1, screenRay(camera, w, h, c.x, c.y))
+                                moved = true
+                                event.changes.forEach { it.consume() }
+                                continue
+                            }
+                            // A second finger: stop painting and move the view instead.
+                            currentOnPaint(2, null)
+                            painting = false
+                            prevCount = 0
+                        }
                         val centroid = pressed.fold(Offset.Zero) { acc, c -> acc + c.position } / pressed.size.toFloat()
                         val span = if (pressed.size >= 2) hypot(
                             pressed[0].position.x - pressed[1].position.x,
@@ -217,7 +249,9 @@ fun Viewport(
                                 }
                             } else {
                                 moved = true
-                                camera = camera.pan(delta.x, delta.y, h)
+                                // Painting with fingers: two fingers orbit (one finger paints), three pan.
+                                if (fingerPainting && pressed.size == 2) camera = camera.orbit(delta.x, delta.y, h)
+                                else camera = camera.pan(delta.x, delta.y, h)
                                 if (prevSpan > 0f && span > 0f) camera = camera.zoom(span / prevSpan)
                             }
                         }
@@ -227,8 +261,9 @@ fun Viewport(
                         prevSpan = span
                         event.changes.forEach { it.consume() }
                     }
+                    if (painting) currentOnPaint(2, null)
                     if (movingObject) currentOnMoveEnd()
-                    if (!moved && maxPointers == 1) {
+                    if (!moved && maxPointers == 1 && !paintNow) {
                         when {
                             hit != null && currentLayFlat -> currentOnFaceTap(hit.id, downRay)
                             hit != null -> currentOnSelect(hit.id)
@@ -247,6 +282,15 @@ fun Viewport(
             onClick = { camera = frameAll() },
             modifier = Modifier.align(Alignment.TopEnd).padding(12.dp),
         ) { Text("Fit view") }
+        if (paintMode && preview == null && paintHint.isNotEmpty()) {
+            Text(
+                paintHint + if (penSeen) " · pen paints, fingers move the view" else " · one finger paints, two orbit, three pan",
+                color = Color.White,
+                style = MaterialTheme.typography.bodyMedium,
+                modifier = Modifier.align(Alignment.TopStart).padding(12.dp)
+                    .background(Color(0xCC6A2BA8), RoundedCornerShape(8.dp)).padding(horizontal = 12.dp, vertical = 8.dp),
+            )
+        }
         if (layFlatMode) {
             Text(
                 "Tap the face to put on the bed",

@@ -19,6 +19,10 @@ import org.mobileslicer.app.scene.History
 import org.mobileslicer.app.scene.Ray
 import org.mobileslicer.app.scene.Scene
 import org.mobileslicer.app.scene.SceneObject
+import org.mobileslicer.app.scene.MeshPainter
+import org.mobileslicer.app.scene.toMeshRay
+import org.mobileslicer.engine.PaintMaps
+import org.mobileslicer.engine.PaintExport
 import org.mobileslicer.app.scene.arrange
 import org.mobileslicer.app.scene.pickFaceNormal
 import org.mobileslicer.app.scene.placeNew
@@ -85,7 +89,21 @@ data class UiState(
     val previewSingleLayer: Boolean = false,
     val previewHidden: Set<MoveType> = emptySet(),
     val previewTravel: Boolean = false,
+    /** Painting on the selected object (M10). */
+    val paintMode: Boolean = false,
+    val brush: Brush = Brush.BLOCK_SUPPORT,
+    /** Brush radius on the bed, mm. */
+    val brushMm: Float = 2f,
 )
+
+/** What a paint stroke does (M10). */
+enum class Brush(val label: String) {
+    BLOCK_SUPPORT("Block support"),
+    FORCE_SUPPORT("Force support"),
+    AVOID_SEAM("Avoid seam"),
+    PREFER_SEAM("Prefer seam"),
+    ERASE("Erase"),
+}
 
 class SliceViewModel(app: Application) : AndroidViewModel(app) {
     private val runner = EngineRunner(app)
@@ -294,6 +312,87 @@ class SliceViewModel(app: Application) : AndroidViewModel(app) {
             s.scene.objects.flatMap { o -> o.settings.keys.mapNotNull { k -> objectResolver(o, s).check(k)?.let { "${o.name}: $k" to it } } }
     }
 
+    // ---------------------------------------------------------------- painting (M10)
+
+    /** Brush lookups for the mesh being painted, by mesh file; built when paint mode starts. */
+    private var painter: Pair<String, MeshPainter>? = null
+    private var painterJob: Job? = null
+    private var strokeKey: String? = null
+    private var strokeCount = 0
+
+    fun setPaintMode(on: Boolean) {
+        val o = _state.value.scene.selected
+        if (!on || o == null) {
+            painterJob?.cancel()
+            painter = null
+            _state.update { it.copy(paintMode = false, busy = if (it.busy == PAINT_BUSY) null else it.busy) }
+            return
+        }
+        _state.update { it.copy(paintMode = true, layFlatMode = false, showPreview = false) }
+        if (painter?.first == o.mesh.stl.path) return
+        painter = null
+        _state.update { it.copy(busy = PAINT_BUSY) }
+        painterJob?.cancel()
+        painterJob = viewModelScope.launch {
+            try {
+                val p = withContext(Dispatchers.Default) { MeshPainter.load(o.mesh.stl) }
+                painter = o.mesh.stl.path to p
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: OutOfMemoryError) {
+                _state.update { it.copy(paintMode = false, message = "This model is too large to paint on this device. Simplify it first.") }
+            } catch (e: Exception) {
+                _state.update { it.copy(paintMode = false, message = "Couldn't get ready to paint: ${e.message}") }
+            }
+            _state.update { if (it.busy == PAINT_BUSY) it.copy(busy = null) else it }
+        }
+    }
+
+    fun setBrush(b: Brush) = _state.update { it.copy(brush = b) }
+    fun setBrushMm(mm: Float) = _state.update { it.copy(brushMm = mm.coerceIn(0.2f, 30f)) }
+
+    /** A stroke on the selected object: [phase] 0 starts, 1 continues, 2 ends; [ray] is in bed coordinates. */
+    fun paintStroke(phase: Int, ray: Ray?) {
+        val s = _state.value
+        val o = s.scene.selected ?: return
+        val p = painter?.takeIf { it.first == o.mesh.stl.path }?.second ?: return
+        if (phase == 2) { strokeKey = null; history.breakMerge(); return }
+        val n = p.triangles
+        if (phase == 0 || strokeKey == null) {
+            // New arrays for each stroke, so Undo gets the paint as it was.
+            history.breakMerge()
+            strokeKey = "paint-${o.id}-${strokeCount++}"
+            val old = o.paint
+            val sup = old?.support?.copyOf() ?: ByteArray(n)
+            val seam = old?.seam?.copyOf() ?: ByteArray(n)
+            edit(strokeKey) { sc -> sc.update(o.id) { it.copy(paint = PaintMaps(sup, seam, 0)) } }
+        }
+        val r = ray ?: return
+        val cur = _state.value.scene.selected?.paint ?: return
+        val hit = p.hit(toMeshRay(r, o).origin, toMeshRay(r, o).dir) ?: return
+        val radius = s.brushMm / o.transform.scale.coerceAtLeast(1e-6f)
+        val sup = cur.support!!; val seam = cur.seam!!
+        var changed = false
+        p.within(hit.second, radius) { t ->
+            when (s.brush) {
+                Brush.BLOCK_SUPPORT -> if (sup[t] != PaintMaps.SUPPORT_BLOCK) { sup[t] = PaintMaps.SUPPORT_BLOCK; changed = true }
+                Brush.FORCE_SUPPORT -> if (sup[t] != PaintMaps.SUPPORT_FORCE) { sup[t] = PaintMaps.SUPPORT_FORCE; changed = true }
+                Brush.AVOID_SEAM -> if (seam[t] != PaintMaps.SEAM_AVOID) { seam[t] = PaintMaps.SEAM_AVOID; changed = true }
+                Brush.PREFER_SEAM -> if (seam[t] != PaintMaps.SEAM_PREFER) { seam[t] = PaintMaps.SEAM_PREFER; changed = true }
+                Brush.ERASE -> if (sup[t] != 0.toByte() || seam[t] != 0.toByte()) { sup[t] = 0; seam[t] = 0; changed = true }
+            }
+        }
+        if (changed) edit(strokeKey) { sc -> sc.update(o.id) { it.copy(paint = PaintMaps(sup, seam, cur.version + 1)) } }
+    }
+
+    /** Removes all paint from the selected object (undoable). */
+    fun clearPaint() {
+        val o = _state.value.scene.selected ?: return
+        if (o.paint == null) return
+        history.breakMerge()
+        edit { sc -> sc.update(o.id) { it.copy(paint = null) } }
+    }
+
     // ---------------------------------------------------------------- per-object settings (M10)
 
     private val objectResolvers = object : LinkedHashMap<Any, SettingsResolver>(16, 0.75f, true) {
@@ -383,7 +482,12 @@ class SliceViewModel(app: Application) : AndroidViewModel(app) {
         withFields(s.copy(scene = next, slice = SliceState.Idle, preview = null, showPreview = false, layFlatMode = false, canUndo = history.canUndo, canRedo = history.canRedo))
     }
 
-    fun select(id: Long?) = _state.update { s ->
+    fun select(id: Long?) {
+        if (_state.value.paintMode && id != _state.value.scene.selectedId) setPaintMode(false)
+        selectInner(id)
+    }
+
+    private fun selectInner(id: Long?) = _state.update { s ->
         if (s.scene.selectedId == id) s
         else withFields(s.copy(scene = s.scene.copy(selectedId = id), layFlatMode = false))
     }
@@ -540,7 +644,8 @@ class SliceViewModel(app: Application) : AndroidViewModel(app) {
             }
             val before = o.mesh.health.holes.size
             history.breakMerge()
-            edit { s -> s.update(o.id) { x -> x.copy(mesh = fixed) } }
+            // New triangles, new order: paint (one value per triangle) no longer lines up.
+            edit { s -> s.update(o.id) { x -> x.copy(mesh = fixed, paint = null) } }
             val left = fixed.health
             _state.update {
                 it.copy(
@@ -576,7 +681,7 @@ class SliceViewModel(app: Application) : AndroidViewModel(app) {
                 return@launch
             }
             history.breakMerge()
-            edit { s -> s.update(o.id) { x -> x.copy(mesh = result.mesh) } }
+            edit { s -> s.update(o.id) { x -> x.copy(mesh = result.mesh, paint = null) } }
             _state.update {
                 it.copy(
                     busy = null,
@@ -667,9 +772,9 @@ class SliceViewModel(app: Application) : AndroidViewModel(app) {
         val s = _state.value
         if (s.scene.objects.isEmpty() || s.slice is SliceState.Running || outOfBounds(s).isNotEmpty()) return
         if (settingProblems(s).any { it.second.error }) return
-        val objects = try {
+        val placed = try {
             val global = resolver(s)
-            s.scene.objects.map { it.toPlaced(SettingsResolver.meshOverrides(global, it.settings)) }
+            s.scene.objects.map { it to it.toPlaced(SettingsResolver.meshOverrides(global, it.settings)) }
         } catch (e: FormulaError) {
             _state.update { it.copy(message = "An object's own settings don't work: ${e.message}") }
             return
@@ -678,6 +783,19 @@ class SliceViewModel(app: Application) : AndroidViewModel(app) {
         _state.update { it.copy(slice = SliceState.Running(0, stages.size, stages.first()), message = null, layFlatMode = false) }
         sliceJob = viewModelScope.launch {
             try {
+                // Painted objects: seam textures and support blocker/enforcer meshes (M10).
+                val paintDir = File(workDir, "paint")
+                val objects = withContext(Dispatchers.IO) {
+                    paintDir.deleteRecursively()
+                    placed.map { (o, p) ->
+                        val paint = o.paint
+                        if (paint == null || paint.isEmpty) p else {
+                            val b = o.localBounds
+                            PaintExport.prepare(p, paint, paintDir, "o${o.id}", o.transform.scale,
+                                floatArrayOf(b.minX, b.minY, b.minZ, b.maxX, b.maxY, b.maxZ))
+                        }
+                    }
+                }
                 val out = File(workDir, "output.gcode")
                 val result = runner.slice(objects, profile(s), out) { done ->
                     _state.update { it.copy(slice = SliceState.Running(done, stages.size, stages.getOrNull(done))) }
@@ -765,4 +883,8 @@ class SliceViewModel(app: Application) : AndroidViewModel(app) {
 
     private fun parse(text: String) = text.replace(',', '.').trim().toFloatOrNull()
     private fun fmt(v: Float, decimals: Int) = String.format(Locale.ROOT, "%.${decimals}f", v).trimEnd('0').trimEnd('.')
+
+    private companion object {
+        const val PAINT_BUSY = "Getting ready to paint…"
+    }
 }
