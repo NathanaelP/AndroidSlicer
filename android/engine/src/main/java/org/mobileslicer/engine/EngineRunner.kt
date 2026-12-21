@@ -25,6 +25,14 @@ data class PlacedObject(
     val centerY: Float,
     /** Engine settings for this object only, such as mesh fixes. */
     val settings: Map<String, String> = emptyMap(),
+    /** Painted support blockers and enforcers for this object (M10), in its model coordinates. */
+    val modifiers: List<Modifier> = emptyList(),
+    /**
+     * The mesh's bounds after [transform] (min x, y, z, max x, y, z), before placing it. Needed only with
+     * [modifiers]: the engine centres a mesh on its own bounds, so a modifier is placed with the offset
+     * its object gets instead.
+     */
+    val transformedBounds: FloatArray? = null,
 )
 
 data class SliceResult(
@@ -182,6 +190,23 @@ class EngineRunner(private val context: Context) {
                     add("-s"); add("mesh_position_y=${o.centerY - bedCenterY}")
                     add("-s"); add("mesh_position_z=0")
                     for ((k, v) in o.settings) { add("-s"); add("$k=$v") }
+                    val tb = o.transformedBounds
+                    if (o.modifiers.isNotEmpty() && tb != null) {
+                        // Where the engine puts the object: centred on its bounds, on the bed, then moved.
+                        val px = o.centerX - bedCenterX - (tb[0] + tb[3]) / 2f
+                        val py = o.centerY - bedCenterY - (tb[1] + tb[4]) / 2f
+                        val pz = -tb[2]
+                        for (m in o.modifiers) {
+                            add("-e0")
+                            add("-s"); add("mesh_rotation_matrix=${o.transform.matrix()}")
+                            add("-l"); add(m.stl.path)
+                            add("-s"); add("center_object=False")
+                            add("-s"); add("mesh_position_x=$px")
+                            add("-s"); add("mesh_position_y=$py")
+                            add("-s"); add("mesh_position_z=$pz")
+                            for ((k, v) in m.settings) { add("-s"); add("$k=$v") }
+                        }
+                    }
                 }
                 add("-o"); add(output.path)
             }
